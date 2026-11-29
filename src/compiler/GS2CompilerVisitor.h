@@ -68,11 +68,25 @@ class GS2CompilerVisitor : public NodeVisitor
 		bool _isCopyAssignment;
 		bool _isInlineConditional;
 		bool _isInsideExpression;
+		int _safeArgDepth = 0;
+		void emitCompoundOldValue(ExpressionNode *left);
+		void emitTargetValue(ExpressionNode *left);
+		std::string _gs1Event;
 		int _newObjectCount;
 
 		// Jump-labels
 		label_id success_label, fail_label, exit_label;
 		label_id break_label, continue_label;
+		std::unordered_map<std::string, StatementFnDeclNode *> _fnDefaults;
+	public:
+		void collectFunctionDefaults(StatementBlock *root);
+	private:
+		struct NamedLoop { std::string name; label_id breakLabel; label_id continueLabel; int foreachLevel = 0; };
+		std::vector<NamedLoop> _namedLoops;
+		int _foreachLevel = 0;
+		void enterNamed(StatementNode *node, label_id brk, label_id cont) { if (!node->stmtLabel.empty()) _namedLoops.push_back({node->stmtLabel, brk, cont, _foreachLevel}); }
+		void leaveNamed(StatementNode *node) { if (!node->stmtLabel.empty() && !_namedLoops.empty()) _namedLoops.pop_back(); }
+		const NamedLoop *findNamed(const std::string& name) const { for (auto it = _namedLoops.rbegin(); it != _namedLoops.rend(); ++it) if (it->name == name) return &*it; return nullptr; }
 		std::unordered_map<label_id, std::vector<size_t>> label_locs;
 		std::unordered_map<label_id, jmp_address> label_addr;
 

@@ -1,8 +1,14 @@
+#include <vector>
+#include <string>
+#include <cctype>
+#include <memory>
 #include <cassert>
+#include <algorithm>
 #include <algorithm>
 #include <unordered_map>
 
 #include "ast/ast.h"
+#include "ast/Gs1Events.h"
 #include "visitors/FunctionInspectVisitor.h"
 #include "compiler/GS2CompilerVisitor.h"
 #include "parser/Parser.h"
@@ -108,6 +114,38 @@ void GS2CompilerVisitor::Visit(StatementBlock *node)
 	}
 }
 
+static bool isDefaultParam(ExpressionNode *arg)
+{
+	return arg != nullptr && arg->NodeType() == ExpressionBinaryOpNode::NodeName && static_cast<ExpressionBinaryOpNode *>(arg)->op == ExpressionOp::Assign;
+}
+
+static std::string lowerName(std::string s)
+{
+	for (auto& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+	return s;
+}
+
+void GS2CompilerVisitor::collectFunctionDefaults(StatementBlock *root)
+{
+	if (root == nullptr)
+		return;
+	for (auto *stmt : root->statements)
+	{
+		if (stmt == nullptr)
+			continue;
+		if (stmt->NodeType() == StatementBlock::NodeName)
+			collectFunctionDefaults(static_cast<StatementBlock *>(stmt));
+		else if (stmt->NodeType() == StatementFnDeclNode::NodeName)
+		{
+			auto *fn = static_cast<StatementFnDeclNode *>(stmt);
+			if ((fn->objectName == nullptr || fn->objectName->empty()) && fn->ident != nullptr
+				&& std::any_of(fn->args.begin(), fn->args.end(), [](ExpressionNode *a) { return isDefaultParam(a); }))
+				_fnDefaults[lowerName(*fn->ident)] = fn;
+			collectFunctionDefaults(fn->stmtBlock);
+		}
+	}
+}
+
 void GS2CompilerVisitor::Visit(StatementFnDeclNode *node)
 {
 #ifdef DBGEMITTERS
@@ -148,7 +186,7 @@ void GS2CompilerVisitor::Visit(StatementFnDeclNode *node)
 		std::swap(funcName, funcNameUni);
 	}
 
-	byteCode.addFunction(funcName, byteCode.getOpIndex(), jmpLoc);
+	byteCode.addFunction(funcName, byteCode.getOpIndex(), 0);
 
 	{
 		byteCode.emit(opcode::OP_TYPE_ARRAY);
@@ -157,7 +195,10 @@ void GS2CompilerVisitor::Visit(StatementFnDeclNode *node)
 		{
 			assert(*it != nullptr);
 
-			(*it)->visit(this);
+			if (isDefaultParam(*it))
+				static_cast<ExpressionBinaryOpNode *>(*it)->left->visit(this);
+			else
+				(*it)->visit(this);
 		}
 
 		byteCode.emit(opcode::OP_FUNC_PARAMS_END);
@@ -175,7 +216,12 @@ void GS2CompilerVisitor::Visit(StatementFnDeclNode *node)
 			byteCode.emit(opcode::OP_CMD_CALL);
 	}
 
-	node->stmtBlock->visit(this);
+	{
+		const std::string outerEvent = _gs1Event;
+		_gs1Event = node->gs1Event;
+		node->stmtBlock->visit(this);
+		_gs1Event = outerEvent;
+	}
 
 	// if our last op was a return statement, we can skip writing a duplicate
 	// return statement at the end of the function
@@ -185,6 +231,9 @@ void GS2CompilerVisitor::Visit(StatementFnDeclNode *node)
 		byteCode.emitDynamicNumber(0);
 		byteCode.emit(opcode::OP_RET);
 	}
+
+	if (jmpLoc != 0)
+		byteCode.emit(short(byteCode.getOpIndex()), jmpLoc - 2);
 }
 
 void GS2CompilerVisitor::Visit(ExpressionTernaryOpNode *node)
@@ -230,8 +279,59 @@ void GS2CompilerVisitor::Visit(ExpressionTernaryOpNode *node)
 	fail_label = save_labels[1];
 }
 
+void GS2CompilerVisitor::emitTargetValue(ExpressionNode *left)
+{
+	ExpressionNode *last = left->NodeType() == ExpressionPostfixNode::NodeName ? static_cast<ExpressionPostfixNode *>(left)->nodes.back() : nullptr;
+	const bool leftWas = left->isAssignment, lastWas = last ? last->isAssignment : false;
+	left->isAssignment = false;
+	if (last) last->isAssignment = false;
+	left->visit(this);
+	left->isAssignment = leftWas;
+	if (last) last->isAssignment = lastWas;
+}
+
+static bool assignmentValueUsed(ExpressionBinaryOpNode *node)
+{
+	return node->parent && node->parent->NodeType() == ExpressionBinaryOpNode::NodeName && static_cast<ExpressionBinaryOpNode *>(node->parent)->right == node;
+}
+
+void GS2CompilerVisitor::emitCompoundOldValue(ExpressionNode *left)
+{
+	const auto type = left->expressionType();
+	if (type != ExpressionType::EXPR_ARRAY && type != ExpressionType::EXPR_MULTIARRAY)
+	{
+		byteCode.emit(opcode::Opcode::OP_COPY_LAST_OP);
+		return;
+	}
+	emitTargetValue(left);
+}
+
 void GS2CompilerVisitor::Visit(ExpressionBinaryOpNode *node)
 {
+	if (!_gs1Event.empty() && node->op == ExpressionOp::Assign)
+	{
+		ExpressionNode *target = node->left;
+		if (target && target->NodeType() == ExpressionPostfixNode::NodeName && static_cast<ExpressionPostfixNode *>(target)->nodes.size() == 1)
+			target = static_cast<ExpressionPostfixNode *>(target)->nodes.front();
+		if (target && target->NodeType() == ExpressionIdentifierNode::NodeName)
+		{
+			std::string low = *static_cast<ExpressionIdentifierNode *>(target)->val;
+			for (auto& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+			if (low == "timeout")
+			{
+				static std::string sSetTimer = "settimer";
+				auto *args = new std::vector<ExpressionNode *>{node->right};
+				auto *call = new ExpressionFnCallNode(new ExpressionIdentifierNode(&sSetTimer), nullptr, args);
+				auto *postfix = new ExpressionPostfixNode(call);
+				postfix->parent = node->parent;
+				call->parent = postfix;
+				node->right->parent = call;
+				postfix->visit(this);
+				return;
+			}
+		}
+	}
+
 	if (node->op == ExpressionOp::LogicalAnd || node->op == ExpressionOp::LogicalOr)
 	{
 		label_id save_labels[] = { fail_label, success_label };
@@ -374,9 +474,10 @@ void GS2CompilerVisitor::Visit(ExpressionBinaryOpNode *node)
 		case ExpressionOp::BitwiseLeftShiftAssign:
 		case ExpressionOp::BitwiseRightShiftAssign:
 		{
+			_isCopyAssignment = false;
 			// Visit left operand, and copy it. Cast to number for operation
 			node->left->visit(this);
-			byteCode.emit(opcode::Opcode::OP_COPY_LAST_OP);
+			emitCompoundOldValue(node->left);
 			byteCode.emitConversionOp(node->left->expressionType(), ExpressionType::EXPR_NUMBER);
 
 			// Visit right operand
@@ -398,13 +499,16 @@ void GS2CompilerVisitor::Visit(ExpressionBinaryOpNode *node)
 				opCode = opcode::OP_ASSIGN;
 
 			byteCode.emit(opCode);
+			if (assignmentValueUsed(node))
+				emitTargetValue(node->left);
 			return;
 		}
 
 		case ExpressionOp::ConcatAssign:
 		{
+			_isCopyAssignment = false;
 			node->left->visit(this);
-			byteCode.emit(opcode::Opcode::OP_COPY_LAST_OP);
+			emitCompoundOldValue(node->left);
 			byteCode.emitConversionOp(node->left->expressionType(), ExpressionType::EXPR_STRING);
 
 			auto opCode = getExpressionOpCode(node->op);
@@ -424,6 +528,8 @@ void GS2CompilerVisitor::Visit(ExpressionBinaryOpNode *node)
 				opCode = opcode::OP_ASSIGN;
 
 			byteCode.emit(opCode);
+			if (assignmentValueUsed(node))
+				emitTargetValue(node->left);
 			return;
 		}
 
@@ -484,15 +590,20 @@ void GS2CompilerVisitor::Visit(ExpressionUnaryOpNode* node)
 		if (nodeType == ExpressionIntegerNode::NodeName)
 		{
 			auto underlying_node = reinterpret_cast<ExpressionIntegerNode *>(node->expr);
-			underlying_node->val = -underlying_node->val;
+			const auto original = underlying_node->val;
+			underlying_node->val = -original;
 			underlying_node->visit(this);
+			underlying_node->val = original;
 			return;
 		}
 		else if (nodeType == ExpressionNumberNode::NodeName)
 		{
 			auto underlying_node = reinterpret_cast<ExpressionNumberNode *>(node->expr);
-			underlying_node->val->insert(0, "-");
+			std::string* shared = underlying_node->val;
+			std::string negated = (!shared->empty() && shared->front() == '-') ? shared->substr(1) : "-" + *shared;
+			underlying_node->val = &negated;
 			underlying_node->visit(this);
+			underlying_node->val = shared;
 			return;
 		}
 	}
@@ -713,6 +824,67 @@ void GS2CompilerVisitor::Visit(ExpressionConstantNode *node)
 
 void GS2CompilerVisitor::Visit(ExpressionIdentifierNode *node)
 {
+	if (node->checkForReservedIdents && !node->isAssignment && !node->val->empty() && (*node->val)[0] == '#')
+	{
+		const std::string code = node->val->substr(1);
+		static const std::unordered_map<std::string, std::string> codes = {
+			{"c", "chat"}, {"a", "account"}, {"n", "nick"}, {"g", "guild"}, {"m", "ani"},
+			{"1", "swordimg"}, {"2", "shieldimg"}, {"3", "headimg"}, {"8", "bodyimg"}};
+		static std::string sPlayer = "player", sColors = "colors";
+		static std::unordered_map<std::string, std::unique_ptr<std::string>> names;
+		auto name = [&](const std::string& n) -> std::string * {
+			auto& slot = names[n];
+			if (!slot) slot = std::make_unique<std::string>(n);
+			return slot.get();
+		};
+		auto *path = new ExpressionPostfixNode(new ExpressionIdentifierNode(&sPlayer));
+		if (const auto it = codes.find(code); it != codes.end())
+		{
+			path->addNode(new ExpressionIdentifierNode(name(it->second)));
+			path->visit(this);
+			return;
+		}
+		if (code.size() == 2 && code[0] == 'C' && std::isdigit(static_cast<unsigned char>(code[1])))
+		{
+			path->addNode(new ExpressionIdentifierNode(&sColors));
+			path->addNode(new ExpressionArrayIndexNode(new std::vector<ExpressionNode *>{new ExpressionIntegerNode(code[1] - '0')}));
+			path->visit(this);
+			return;
+		}
+		ExpressionStringConstNode text(name(*node->val));
+		text.visit(this);
+		return;
+	}
+
+	if (node->checkForReservedIdents && !node->isAssignment)
+	{
+		std::string low = *node->val;
+		for (auto& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+		if (low == "playerattached")
+		{
+			static std::string sPlayer = "player", sAttachId = "attachid", sThis = "this", sId = "id";
+			auto *left = new ExpressionPostfixNode(new ExpressionIdentifierNode(&sPlayer));
+			left->addNode(new ExpressionIdentifierNode(&sAttachId));
+			auto *right = new ExpressionPostfixNode(new ExpressionIdentifierNode(&sThis));
+			right->addNode(new ExpressionIdentifierNode(&sId));
+			ExpressionBinaryOpNode equal(left, right, ExpressionOp::Equal);
+			equal.visit(this);
+			return;
+		}
+	}
+
+	if (!_gs1Event.empty() && node->checkForReservedIdents && !node->isAssignment)
+	{
+		std::string low = *node->val;
+		for (auto& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+		if (gs1EventFlagMap().contains(low))
+		{
+			byteCode.emit(opcode::OP_TYPE_NUMBER);
+			byteCode.emitDynamicNumber(low == _gs1Event ? 1 : 0);
+			return;
+		}
+	}
+
 	static std::unordered_map<std::string, opcode::Opcode> identMappings = {
 		{"this", opcode::OP_THIS},
 		{"thiso", opcode::OP_THISO},
@@ -740,12 +912,14 @@ void GS2CompilerVisitor::Visit(ExpressionIdentifierNode *node)
 		}
 	}
 
-	// TODO(joey): This may need to be included in the above check
-	auto constant = parserContext.getConstant(*node->val);
-	if (constant)
+	if (node->checkForReservedIdents)
 	{
-		constant->visit(this);
-		return;
+		auto constant = parserContext.getConstant(*node->val);
+		if (constant)
+		{
+			constant->visit(this);
+			return;
+		}
 	}
 
 	auto id = byteCode.getStringConst(*node->val);
@@ -828,13 +1002,224 @@ ExpressionType getSigType(char idx) {
 	}
 }
 
+static bool isStatementPosition(Node *child, Node *parent)
+{
+	if (!parent) return false;
+	const auto type = parent->NodeType();
+	if (type == StatementBlock::NodeName) return true;
+	if (type == StatementIfNode::NodeName)
+	{
+		auto n = static_cast<StatementIfNode *>(parent);
+		return child == static_cast<Node *>(n->thenBlock) || child == static_cast<Node *>(n->elseBlock);
+	}
+	if (type == StatementWhileNode::NodeName) return child == static_cast<Node *>(static_cast<StatementWhileNode *>(parent)->block);
+	if (type == StatementWithNode::NodeName) return child == static_cast<Node *>(static_cast<StatementWithNode *>(parent)->block);
+	if (type == StatementForEachNode::NodeName) return child == static_cast<Node *>(static_cast<StatementForEachNode *>(parent)->block);
+	if (type == StatementForNode::NodeName)
+	{
+		auto n = static_cast<StatementForNode *>(parent);
+		return child == static_cast<Node *>(n->block) || child == static_cast<Node *>(n->postop);
+	}
+	return false;
+}
+
+static bool callValueUnused(ExpressionFnCallNode *node)
+{
+	Node *child = node;
+	Node *parent = node->parent;
+	if (parent && parent->NodeType() == ExpressionPostfixNode::NodeName)
+	{
+		child = parent;
+		parent = parent->parent;
+	}
+	return isStatementPosition(child, parent);
+}
+
+static bool containsCall(ExpressionNode *e)
+{
+	if (e == nullptr) return false;
+	const auto t = e->NodeType();
+	if (t == ExpressionFnCallNode::NodeName || t == ExpressionNewObjectNode::NodeName) return true;
+	if (t == ExpressionBinaryOpNode::NodeName || t == ExpressionStrConcatNode::NodeName)
+	{
+		auto b = static_cast<ExpressionBinaryOpNode *>(e);
+		return containsCall(b->left) || containsCall(b->right);
+	}
+	if (t == ExpressionUnaryOpNode::NodeName) return containsCall(static_cast<ExpressionUnaryOpNode *>(e)->expr);
+	if (t == ExpressionCastNode::NodeName) return containsCall(static_cast<ExpressionCastNode *>(e)->expr);
+	if (t == ExpressionInOpNode::NodeName)
+	{
+		auto n = static_cast<ExpressionInOpNode *>(e);
+		return containsCall(n->expr) || containsCall(n->lower) || containsCall(n->higher);
+	}
+	if (t == ExpressionTernaryOpNode::NodeName)
+	{
+		auto n = static_cast<ExpressionTernaryOpNode *>(e);
+		return containsCall(n->condition) || containsCall(n->leftExpr) || containsCall(n->rightExpr);
+	}
+	auto any = [](const std::vector<ExpressionNode *>& v) { return std::any_of(v.begin(), v.end(), [](ExpressionNode* x) { return containsCall(x); }); };
+	if (t == ExpressionPostfixNode::NodeName) return any(static_cast<ExpressionPostfixNode *>(e)->nodes);
+	if (t == ExpressionArrayIndexNode::NodeName) return any(static_cast<ExpressionArrayIndexNode *>(e)->exprList);
+	if (t == ExpressionListNode::NodeName) return any(static_cast<ExpressionListNode *>(e)->args);
+	if (t == ExpressionNewArrayNode::NodeName) return any(static_cast<ExpressionNewArrayNode *>(e)->dimensions);
+	return false;
+}
+
 void GS2CompilerVisitor::Visit(ExpressionFnCallNode *node)
 {
 	auto isObjectCall = (node->objExpr != nullptr);
 
+	if (!_fnDefaults.empty() && node->funcExpr != nullptr)
+	{
+		bool own = !isObjectCall;
+		if (isObjectCall)
+		{
+			const auto obj = lowerName(node->objExpr->toString());
+			own = obj == "this" || obj == "thiso";
+		}
+		if (own)
+			if (auto it = _fnDefaults.find(lowerName(node->funcExpr->toString())); it != _fnDefaults.end())
+			{
+				const auto& params = it->second->args;
+				for (size_t i = node->args.size(); i < params.size() && isDefaultParam(params[i]); ++i)
+					node->args.push_back(static_cast<ExpressionBinaryOpNode *>(params[i])->right);
+			}
+	}
+
+	if (!isObjectCall && !_gs1Event.empty())
+	{
+		std::string fn = node->funcExpr->toString();
+		for (auto& ch : fn) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+		if (fn == "strequals" || fn == "strcontains" || fn == "startswith")
+		{
+			for (auto& arg : node->args)
+			{
+				ExpressionNode *a = arg;
+				if (a && a->NodeType() == ExpressionPostfixNode::NodeName && static_cast<ExpressionPostfixNode *>(a)->nodes.size() == 1)
+					a = static_cast<ExpressionPostfixNode *>(a)->nodes.front();
+				if (!a || a->NodeType() != ExpressionIdentifierNode::NodeName) continue;
+				const std::string& w = *static_cast<ExpressionIdentifierNode *>(a)->val;
+				if (w.empty() || w[0] == '#' || w == "this" || w == "thiso" || w == "player" || w == "temp" || w == "params") continue;
+				auto *text = new ExpressionStringConstNode(static_cast<ExpressionIdentifierNode *>(a)->val);
+				text->parent = node;
+				arg = text;
+			}
+		}
+	}
+
+	if (!isObjectCall && !node->args.empty() && node->args.front()->NodeType() == ExpressionStringConstNode::NodeName)
+	{
+		static const std::unordered_map<std::string, std::string> gs1ListFns = {
+			{"addstring", "add"}, {"deletestring", "delete"}, {"insertstring", "insert"}, {"replacestring", "replace"}, {"removestring", "remove"}};
+		const auto fn = gs1ListFns.find(node->funcExpr->toString());
+		const std::string path = *static_cast<ExpressionStringConstNode *>(node->args.front())->val;
+		std::vector<std::string> parts;
+		bool valid = fn != gs1ListFns.end() && !path.empty();
+		for (size_t start = 0; valid && start <= path.size();)
+		{
+			const auto dot = std::min(path.find('.', start), path.size());
+			std::string part = path.substr(start, dot - start);
+			valid = !part.empty() && !std::isdigit(static_cast<unsigned char>(part[0]))
+				&& std::all_of(part.begin(), part.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; });
+			parts.push_back(std::move(part));
+			start = dot + 1;
+		}
+		if (valid)
+		{
+			std::vector<std::unique_ptr<std::string>> names;
+			std::vector<std::unique_ptr<Node>> made;
+			auto ident = [&](const std::string& text) {
+				names.push_back(std::make_unique<std::string>(text));
+				auto id = new ExpressionIdentifierNode(names.back().get());
+				made.emplace_back(id);
+				return id;
+			};
+			auto postfix = new ExpressionPostfixNode(ident(parts.front()));
+			made.emplace_back(postfix);
+			for (size_t k = 1; k < parts.size(); ++k)
+				postfix->addNode(ident(parts[k]));
+			auto rest = new std::vector<ExpressionNode *>(node->args.begin() + 1, node->args.end());
+			auto call = new ExpressionFnCallNode(ident(fn->second), postfix, rest);
+			made.emplace_back(call);
+			call->parent = node->parent;
+			call->visit(this);
+			for (auto argNode : node->args)
+				argNode->parent = node;
+			return;
+		}
+	}
+
+	if (isObjectCall && node->args.empty())
+	{
+		const std::string name = node->funcExpr->toString();
+		if (name == "lower" || name == "upper")
+		{
+			byteCode.emit(opcode::OP_TYPE_ARRAY);
+			node->objExpr->visit(this);
+			byteCode.emitConversionOp(node->objExpr->expressionType(), ExpressionType::EXPR_STRING);
+			auto id = byteCode.getStringConst(name == "lower" ? "lowercase" : "uppercase");
+			byteCode.emit(opcode::OP_TYPE_VAR);
+			byteCode.emitDynamicNumberUnsigned(id);
+			byteCode.emit(opcode::OP_CALL);
+			if (callValueUnused(node))
+				byteCode.emit(opcode::OP_INDEX_DEC);
+			return;
+		}
+	}
+
 	// Build-in commands
 	auto& cmdList = (isObjectCall ? builtIn.builtInObjMap : builtIn.builtInCmdMap);
 	std::string funcName = node->funcExpr->toString();
+
+	if (isObjectCall)
+	{
+		auto it = builtIn.builtInObjMap.find(funcName);
+		const bool objectFirst = it != builtIn.builtInObjMap.end()
+			&& (it->second.flags & CmdFlags::CMD_OBJECT_FIRST) == CmdFlags::CMD_OBJECT_FIRST
+			&& it->second.convert_object_op == opcode::Opcode::OP_CONV_TO_OBJECT;
+		if (objectFirst && !containsCall(node->objExpr)
+			&& std::any_of(node->args.begin(), node->args.end(), [](ExpressionNode* a) { return containsCall(a); }))
+		{
+			++_safeArgDepth;
+			std::vector<std::unique_ptr<std::string>> names;
+			std::vector<std::unique_ptr<Node>> made;
+			auto ident = [&](const std::string& text) {
+				names.push_back(std::make_unique<std::string>(text));
+				auto id = new ExpressionIdentifierNode(names.back().get());
+				made.emplace_back(id);
+				return id;
+			};
+			auto tempVar = [&](size_t i) {
+				auto p = new ExpressionPostfixNode(ident("temp"));
+				made.emplace_back(p);
+				p->addNode(ident("__gs2arg" + std::to_string(_safeArgDepth) + "_" + std::to_string(i)));
+				return p;
+			};
+			const bool reversed = (it->second.flags & CmdFlags::CMD_REVERSE_ARGS) == CmdFlags::CMD_REVERSE_ARGS;
+			const size_t n = node->args.size();
+			for (size_t k = 0; k < n; ++k)
+			{
+				const size_t i = reversed ? n - 1 - k : k;
+				auto assign = new ExpressionBinaryOpNode(tempVar(i), node->args[i], ExpressionOp::Assign, true);
+				made.emplace_back(assign);
+				assign->parent = nullptr;
+				assign->visit(this);
+			}
+			auto rest = new std::vector<ExpressionNode *>();
+			for (size_t i = 0; i < n; ++i)
+				rest->push_back(tempVar(i));
+			auto call = new ExpressionFnCallNode(node->funcExpr, node->objExpr, rest);
+			made.emplace_back(call);
+			call->parent = node->parent;
+			call->visit(this);
+			node->funcExpr->parent = node;
+			node->objExpr->parent = node;
+			for (auto argNode : node->args)
+				argNode->parent = node;
+			--_safeArgDepth;
+			return;
+		}
+	}
 
 #ifdef DBGEMITTERS
 	printf("Call Function: %s (obj call: %d)\n", funcName.c_str(), isObjectCall ? 1 : 0);
@@ -913,6 +1298,11 @@ void GS2CompilerVisitor::Visit(ExpressionFnCallNode *node)
 			else
 			{
 				argumentVisitFn(node->args.begin(), node->args.end(), cmd.sig.begin(), cmd.sig.end());
+				if (cmd.op == opcode::Opcode::OP_OBJ_SUBSTR && node->args.size() == 1)
+				{
+					byteCode.emit(opcode::OP_TYPE_NUMBER);
+					byteCode.emitDynamicNumber(32767);
+				}
 			}
 		}
 
@@ -940,13 +1330,8 @@ void GS2CompilerVisitor::Visit(ExpressionFnCallNode *node)
 	// the return value is unused and emit OP_INDEX_DEC to pop the value off the stack.
 	if ((cmd.flags & CmdFlags::CMD_RETURN_VALUE) == CmdFlags::CMD_RETURN_VALUE)
 	{
-		Node *checkNode = node->parent;
-		assert(checkNode);
-
-		if (checkNode->NodeType() == ExpressionPostfixNode::NodeName)
-			checkNode = checkNode->parent;
-
-		if (checkNode->NodeType() == StatementBlock::NodeName)
+		assert(node->parent);
+		if (callValueUnused(node))
 		{
 			byteCode.emit(opcode::OP_INDEX_DEC);
 		}
@@ -1080,14 +1465,14 @@ void GS2CompilerVisitor::Visit(ExpressionNewArrayNode *node)
 {
 	assert(!node->dimensions.empty());
 
-	byteCode.emit(opcode::OP_TYPE_NUMBER);
-	byteCode.emitDynamicNumber(node->dimensions[0]);
+	node->dimensions[0]->visit(this);
+	byteCode.emitConversionOp(node->dimensions[0]->expressionType(), ExpressionType::EXPR_NUMBER);
 	byteCode.emit(opcode::OP_ARRAY_NEW);
 
-	for (auto i = 1; i < node->dimensions.size(); i++)
+	for (size_t i = 1; i < node->dimensions.size(); i++)
 	{
-		byteCode.emit(opcode::OP_TYPE_NUMBER);
-		byteCode.emitDynamicNumber(node->dimensions[i]);
+		node->dimensions[i]->visit(this);
+		byteCode.emitConversionOp(node->dimensions[i]->expressionType(), ExpressionType::EXPR_NUMBER);
 		byteCode.emit(opcode::OP_ARRAY_NEW_MULTIDIM);
 	}
 }
@@ -1098,8 +1483,10 @@ void GS2CompilerVisitor::Visit(ExpressionNewObjectNode *node)
 	// temp.a = new TStaticVar("str") will return a regular string,
 	// but if there is additional args it has no effect on the output.
 
-	auto identNode = reinterpret_cast<ExpressionIdentifierNode*>(node->newExpr);
-	auto identIdx = byteCode.getStringConst(*identNode->val);
+	const bool dynamicType = node->newExpr->NodeType() != ExpressionIdentifierNode::NodeName;
+	uint32_t identIdx = 0;
+	if (!dynamicType)
+		identIdx = byteCode.getStringConst(*reinterpret_cast<ExpressionIdentifierNode*>(node->newExpr)->val);
 
 	// new only works with one argument, and the argument is the object name
 	if (node->args.size() == 1)
@@ -1113,8 +1500,16 @@ void GS2CompilerVisitor::Visit(ExpressionNewObjectNode *node)
 		byteCode.emitDynamicNumberUnsigned(byteCode.getStringConst("unknown_object"));
 	}
 
-	byteCode.emit(opcode::OP_TYPE_STRING);
-	byteCode.emitDynamicNumberUnsigned(identIdx);
+	if (dynamicType)
+	{
+		node->newExpr->visit(this);
+		byteCode.emitConversionOp(node->newExpr->expressionType(), ExpressionType::EXPR_STRING);
+	}
+	else
+	{
+		byteCode.emit(opcode::OP_TYPE_STRING);
+		byteCode.emitDynamicNumberUnsigned(identIdx);
+	}
 
 	byteCode.emit(opcode::OP_NEW_OBJECT);
 }
@@ -1123,20 +1518,51 @@ void GS2CompilerVisitor::Visit(StatementWhileNode *node)
 {
 	label_id save_labels[] = {success_label, fail_label, continue_label, break_label};
 
+	if (node->doWhile)
+	{
+		auto new_break_label = createLabel();
+		auto new_continue_label = createLabel();
+		auto start_label = createLabel();
+		break_label = new_break_label;
+		continue_label = new_continue_label;
+		enterNamed(node, new_break_label, new_continue_label);
+
+		setLocation(start_label, byteCode.getOpIndex());
+		byteCode.emit(opcode::OP_CMD_CALL);
+		node->block->visit(this);
+
+		setLocation(new_continue_label, byteCode.getOpIndex());
+		{
+			node->expr->visit(this);
+		}
+		byteCode.emitConversionOp(node->expr->expressionType(), ExpressionType::EXPR_NUMBER);
+		byteCode.emit(opcode::OP_IF);
+		byteCode.emit(char(0xF4));
+		byteCode.emit(short(0));
+		addLocation(new_break_label, byteCode.getBytecodePos() - 2);
+
+		byteCode.emit(opcode::OP_SET_INDEX);
+		byteCode.emit(char(0xF4));
+		byteCode.emit(short(0));
+		addLocation(start_label, byteCode.getBytecodePos() - 2);
+
+		setLocation(new_break_label, byteCode.getOpIndex());
+		leaveNamed(node);
+	}
+	else
 	{
 		auto new_break_label = createLabel();
 		auto new_continue_label = createLabel();
 
 		break_label = new_break_label;
 		continue_label = new_continue_label;
+		enterNamed(node, new_break_label, new_continue_label);
 
 		// Set the continue breakpoint to the start of the loop
 		setLocation(continue_label, byteCode.getOpIndex());
 
 		{
-			_isInlineConditional = false;
 			node->expr->visit(this);
-			_isInlineConditional = true;
 		}
 
 		byteCode.emitConversionOp(node->expr->expressionType(), ExpressionType::EXPR_NUMBER);
@@ -1159,6 +1585,7 @@ void GS2CompilerVisitor::Visit(StatementWhileNode *node)
 
 		// Set the fail breakpoint to after the while-statement
 		setLocation(new_break_label, byteCode.getOpIndex());
+		leaveNamed(node);
 	}
 
 	// restore labels
@@ -1170,6 +1597,19 @@ void GS2CompilerVisitor::Visit(StatementWhileNode *node)
 
 void GS2CompilerVisitor::Visit(StatementBreakNode* node)
 {
+	if (!node->target.empty())
+	{
+		if (const auto *nl = findNamed(node->target); nl != nullptr)
+		{
+			for (int k = 0; k < 3 * (_foreachLevel - nl->foreachLevel); ++k) byteCode.emit(opcode::OP_INDEX_DEC);
+			byteCode.emit(opcode::OP_SET_INDEX);
+			byteCode.emit(char(0xF4));
+			byteCode.emit(short(0));
+			addLocation(nl->breakLabel, byteCode.getBytecodePos() - 2);
+			return;
+		}
+		parserContext.addError({ ErrorLevel::E_WARNING, GS2CompilerError::ErrorCategory::Compiler, std::format("`break {}`: no such label", node->target) });
+	}
 	if (break_label <= 0)
 	{
 		std::string errorMsg = std::format("`break` outside loop detected");
@@ -1186,6 +1626,19 @@ void GS2CompilerVisitor::Visit(StatementBreakNode* node)
 
 void GS2CompilerVisitor::Visit(StatementContinueNode* node)
 {
+	if (!node->target.empty())
+	{
+		if (const auto *nl = findNamed(node->target); nl != nullptr && nl->continueLabel > 0)
+		{
+			for (int k = 0; k < 3 * (_foreachLevel - nl->foreachLevel); ++k) byteCode.emit(opcode::OP_INDEX_DEC);
+			byteCode.emit(opcode::OP_SET_INDEX);
+			byteCode.emit(char(0xF4));
+			byteCode.emit(short(0));
+			addLocation(nl->continueLabel, byteCode.getBytecodePos() - 2);
+			return;
+		}
+		parserContext.addError({ ErrorLevel::E_WARNING, GS2CompilerError::ErrorCategory::Compiler, std::format("`continue {}`: no such label", node->target) });
+	}
 	if (continue_label <= 0)
 	{
 		std::string errorMsg = std::format("`continue` outside loop detected");
@@ -1230,6 +1683,7 @@ void GS2CompilerVisitor::Visit(StatementForNode *node)
 
 		break_label = new_break_label;
 		continue_label = new_continue_label;
+		enterNamed(node, new_break_label, new_continue_label);
 
 		// Emit if-loop on conditional expression, with a failed jump to the end-block
 		byteCode.emit(opcode::OP_IF);
@@ -1262,6 +1716,7 @@ void GS2CompilerVisitor::Visit(StatementForNode *node)
 
 		// Write out the breakpoint jumps
 		setLocation(new_break_label, byteCode.getOpIndex());
+		leaveNamed(node);
 	}
 
 	// restore labels
@@ -1378,13 +1833,14 @@ void GS2CompilerVisitor::Visit(StatementForEachNode *node)
 
 		break_label = new_break_label;
 		continue_label = new_continue_label;
+		++_foreachLevel;
+		enterNamed(node, new_break_label, new_continue_label);
 
 		auto startLoopOp = byteCode.getOpIndex();
 		byteCode.emit(opcode::OP_FOREACH);
 		byteCode.emit(char(0xF4));
 		byteCode.emit(short(0));
 
-		// Add break location for the jump out of the loop
 		addLocation(new_break_label, byteCode.getBytecodePos() - 2);
 
 		byteCode.emit(opcode::OP_CMD_CALL);
@@ -1398,8 +1854,12 @@ void GS2CompilerVisitor::Visit(StatementForEachNode *node)
 		byteCode.emit(opcode::OP_SET_INDEX);
 		byteCode.emitDynamicNumber(startLoopOp);
 
-		// Write out the breakpoint jumps
 		setLocation(new_break_label, byteCode.getOpIndex());
+		byteCode.emit(opcode::OP_INDEX_DEC);
+		byteCode.emit(opcode::OP_INDEX_DEC);
+		byteCode.emit(opcode::OP_INDEX_DEC);
+		leaveNamed(node);
+		--_foreachLevel;
 	}
 
 	// restore labels
@@ -1407,9 +1867,6 @@ void GS2CompilerVisitor::Visit(StatementForEachNode *node)
 	fail_label = save_labels[1];
 	continue_label = save_labels[2];
 	break_label = save_labels[3];
-
-	// pop the idx variable
-	byteCode.emit(opcode::OP_INDEX_DEC);
 }
 
 void GS2CompilerVisitor::Visit(StatementSwitchNode* node)
@@ -1436,6 +1893,7 @@ void GS2CompilerVisitor::Visit(StatementSwitchNode* node)
 
 	{
 		auto new_break_label = createLabel();
+		enterNamed(node, new_break_label, 0);
 
 		std::vector<label_id> caseStartOp;
 
@@ -1458,6 +1916,11 @@ void GS2CompilerVisitor::Visit(StatementSwitchNode* node)
 			continue_label = new_case_label;
 			caseNode.block->visit(this);
 		}
+
+		byteCode.emit(opcode::OP_SET_INDEX);
+		byteCode.emit(char(0xF4));
+		byteCode.emit(short(0));
+		addLocation(new_break_label, byteCode.getBytecodePos() - 2);
 
 		// case-test:
 		byteCode.emit(short(byteCode.getOpIndex()), caseTestLoc);
@@ -1487,6 +1950,7 @@ void GS2CompilerVisitor::Visit(StatementSwitchNode* node)
 		// the original value off the top of the stack.
 		//if (node->expr->expressionType() == ExpressionType::EXPR_FUNCTION) // note: no idea why this was here
 		byteCode.emit(opcode::OP_INDEX_DEC);
+		leaveNamed(node);
 	}
 
 	// restore labels

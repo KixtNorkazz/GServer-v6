@@ -54,6 +54,7 @@ typedef void* yyscan_t;
 %token<sval> T_FLOAT
 %token<sval> T_IDENTIFIER
 %token<sval> T_STRCONSTANT
+%token<sval> T_GS1CMD T_GS1CMD0 T_GS1RAWCMD T_GS1TEXTCMD T_GS1PROPCMD T_GS1STRCMP
 %token<cval> '@'
 %token '.' ',' ':' ';' '|'
 %token '(' ')'
@@ -74,11 +75,14 @@ typedef void* yyscan_t;
 %token T_OPBWXOR T_OPBWLSHIFT T_OPBWRSHIFT T_OPBWINVERT
 %token T_OPBWORASSIGN T_OPBWANDASSIGN T_OPBWLSHIFTASSIGN T_OPBWRSHIFTASSIGN
 %token T_KWPUBLIC
-%token T_KWIF T_KWELSE T_KWELSEIF T_KWFOR T_KWWHILE T_KWBREAK T_KWCONTINUE T_KWRETURN T_KWIN
+%token T_KWIF T_KWELSE T_KWELSEIF T_KWFOR T_KWWHILE T_KWBREAK T_KWCONTINUE T_KWRETURN T_KWIN T_KWDO
+%token<sval> T_LABEL
 %token T_KWFUNCTION T_KWNEW T_KWWITH T_KWENUM
 %token T_KWSWITCH T_KWCASE T_KWDEFAULT T_KWCONST
 %token T_KWCAST_INT T_KWCAST_FLOAT T_KWTRANSLATE
 
+%precedence T_KWFUNCTION T_KWPUBLIC T_KWCONST T_KWENUM
+%precedence FN_NOBODY
 %precedence T_KWIF 
 %precedence T_KWELSE T_KWELSEIF
 
@@ -97,7 +101,7 @@ typedef void* yyscan_t;
 %left '.'
 
 %type<exprNode> expr
-%type<exprNode> constant constant_neg primary
+%type<exprNode> constant primary
 %type<exprPostfix> postfix
 %type<exprNode> expr_cast
 %type<exprNode> expr_intconst expr_numberconst expr_strconst
@@ -110,7 +114,9 @@ typedef void* yyscan_t;
 %type<stmtIfNode> stmt_if stmt_if_extension
 %type<stmtBlock> stmt_list
 %type<stmtNode> stmt
-%type<stmtNode> stmt_ret stmt_break stmt_continue stmt_expr
+%type<stmtNode> stmt_ret stmt_break stmt_continue stmt_expr stmt_gs1cmd stmt_dowhile
+%type<exprList> gs1_args
+%type<exprNode> gs1_arg
 %type<stmtBlock> stmt_block
 %type<stmtNewNode> stmt_new
 %type<stmtNode> stmt_for
@@ -126,8 +132,8 @@ typedef void* yyscan_t;
 %type<enumList> enum_list
 %type<enumMember> enum_item
 
-%type<ival> array_idx
-%type<indexList> array_idx_list
+%type<exprNode> array_idx
+%type<exprList> array_idx_list
 
 
 	// Destructors for allocated std vectors incase an error happens
@@ -152,15 +158,10 @@ decl_list: 					{ $$ = parser->alloc<StatementBlock>(); }
 
 decl:
 	stmt 					{ $$ = $1; }
-	| stmt_fndecl 			{ $$ = $1; }
-	| decl_const			{ $$ = nullptr; }
-	| decl_enum				{ $$ = nullptr; }
 	;
 
 decl_const:
-	T_KWCONST T_IDENTIFIER '=' constant	';'			{ parser->addConstant(*$2, $4); }
-	| T_KWCONST T_IDENTIFIER '=' constant_neg ';'	{ parser->addConstant(*$2, $4); }
-	| T_KWCONST T_IDENTIFIER '=' expr_ident ';'		{ parser->addConstant(*$2, $4); }
+	T_KWCONST T_IDENTIFIER '=' expr ';'				{ parser->addConstant(*$2, $4); }
 
 decl_enum:
 	T_KWENUM '{' enum_list '}'					{ parser->addEnum($3); }
@@ -200,7 +201,13 @@ stmt:
 	| stmt_for				{ $$ = $1; }
 	| stmt_with				{ $$ = $1; }
 	| stmt_while			{ $$ = $1; }
+	| stmt_dowhile			{ $$ = $1; }
+	| T_LABEL stmt			{ $$ = $2; if ($$) $$->stmtLabel = *$1; }
 	| stmt_switch 			{ $$ = $1; }
+	| decl_const			{ $$ = nullptr; }
+	| decl_enum				{ $$ = nullptr; }
+	| stmt_gs1cmd			{ $$ = $1; }
+	| stmt_fndecl 			{ $$ = $1; }
 	;
 
 stmt_if:
@@ -208,9 +215,9 @@ stmt_if:
 	;
 
 stmt_if_extension:
-	'(' expr ')' stmt %prec T_KWIF							{ $$ = parser->alloc<StatementIfNode>($2, $4); }
-	| '(' expr ')' stmt T_KWELSE stmt					{ $$ = parser->alloc<StatementIfNode>($2, $4, $6); }
-	| '(' expr ')' stmt T_KWELSEIF stmt_if_extension		{ $$ = parser->alloc<StatementIfNode>($2, $4, $6); }
+	'(' expr ')' stmt %prec T_KWIF							{ $$ = parser->alloc<StatementIfNode>($2, parser->orEmpty($4)); }
+	| '(' expr ')' stmt T_KWELSE stmt					{ $$ = parser->alloc<StatementIfNode>($2, parser->orEmpty($4), parser->orEmpty($6)); }
+	| '(' expr ')' stmt T_KWELSEIF stmt_if_extension		{ $$ = parser->alloc<StatementIfNode>($2, parser->orEmpty($4), $6); }
 	;
 	
 stmt_expr:
@@ -219,30 +226,55 @@ stmt_expr:
 	| expr error ';'		{ $$ = $1; parser->addParserError("missing semicolon"); }
 	;
 
+stmt_gs1cmd:
+	T_GS1CMD gs1_args ';'		{ $$ = parser->makeGs1Command($1, $2); }
+	| T_GS1CMD0 ';'				{ $$ = parser->makeGs1Command($1, nullptr); }
+	| T_GS1RAWCMD ';'			{ $$ = parser->makeGs1RawCommand($1); }
+	| T_GS1TEXTCMD ';'			{ $$ = parser->makeGs1TextCommand($1); }
+	| T_GS1PROPCMD ';'			{ $$ = parser->makeGs1PropCommand($1); }
+	;
+
+gs1_args:
+	gs1_arg						{ $$ = new std::vector<ExpressionNode *>(); $$->push_back($1); }
+	| gs1_args ',' gs1_arg		{ $$ = $1; $$->push_back($3); }
+	;
+
+gs1_arg:
+								{ $$ = nullptr; }
+	| expr						{ $$ = $1; }
+	;
+
 stmt_new:
-	T_KWNEW T_IDENTIFIER '(' expr_list_with_empty ')' stmt_block	{ $$ = parser->alloc<StatementNewNode>($2, $4, $6); }
+	T_KWNEW expr_ident '(' expr_list_with_empty ')' stmt_block	{ $$ = parser->alloc<StatementNewNode>(static_cast<ExpressionIdentifierNode *>($2)->val, $4, $6); }
 	;
 
 stmt_for:
-	T_KWFOR '(' expr ';' expr ';' expr ')' stmt 			{ $$ = parser->alloc<StatementForNode>($3, $5, $7, $9); }
-	| T_KWFOR '(' ';' expr ';' expr ')' stmt 				{ $$ = parser->alloc<StatementForNode>(nullptr, $4, $6, $8); }
-	| T_KWFOR '(' expr ':' expr ')' stmt					{ $$ = parser->alloc<StatementForEachNode>($3, $5, $7); }
+	T_KWFOR '(' expr ';' expr ';' expr ')' stmt 			{ $$ = parser->alloc<StatementForNode>($3, $5, $7, parser->orEmpty($9)); }
+	| T_KWFOR '(' ';' expr ';' expr ')' stmt 				{ $$ = parser->alloc<StatementForNode>(nullptr, $4, $6, parser->orEmpty($8)); }
+	| T_KWFOR '(' expr ';' expr ';' expr ';' ')' stmt 		{ $$ = parser->alloc<StatementForNode>($3, $5, $7, parser->orEmpty($10)); }
+	| T_KWFOR '(' expr ':' expr ')' stmt					{ $$ = parser->alloc<StatementForEachNode>($3, $5, parser->orEmpty($7)); }
 	;
 	
 stmt_while:
-	T_KWWHILE '(' expr ')' stmt 							{ $$ = parser->alloc<StatementWhileNode>($3, $5); }
+	T_KWWHILE '(' expr ')' stmt 							{ $$ = parser->alloc<StatementWhileNode>($3, parser->orEmpty($5)); }
+	;
+
+stmt_dowhile:
+	T_KWDO stmt T_KWWHILE '(' expr ')' ';'				{ auto n = parser->alloc<StatementWhileNode>($5, parser->orEmpty($2)); n->doWhile = true; $$ = n; }
 	;
 
 stmt_with:
-	T_KWWITH '(' expr ')' stmt								{ $$ = parser->alloc<StatementWithNode>($3, $5); }
+	T_KWWITH '(' expr ')' stmt								{ $$ = parser->alloc<StatementWithNode>($3, parser->orEmpty($5)); }
 	;
 
 stmt_break:
 	T_KWBREAK ';' 											{ $$ = parser->alloc<StatementBreakNode>(); }
+	| T_KWBREAK T_IDENTIFIER ';'							{ $$ = parser->alloc<StatementBreakNode>(*$2); }
 	;
 
 stmt_continue:
 	T_KWCONTINUE ';'										{ $$ = parser->alloc<StatementContinueNode>(); }
+	| T_KWCONTINUE T_IDENTIFIER ';'							{ $$ = parser->alloc<StatementContinueNode>(*$2); }
 	;
 
 stmt_ret:
@@ -257,6 +289,7 @@ stmt_ret:
 
 stmt_switch:
 	T_KWSWITCH '(' expr ')' '{' stmt_caseblock_list '}'		{ $$ = parser->alloc<StatementSwitchNode>($3, $6); }
+	| T_KWSWITCH '(' expr ')' '{' stmt_list stmt_caseblock_list '}'	{ $$ = parser->alloc<StatementSwitchNode>($3, $7); }
 	;
 
 stmt_caseblock_list:
@@ -276,9 +309,9 @@ stmt_caseblock:
 
 stmt_fndecl:
 	T_KWFUNCTION T_IDENTIFIER '(' expr_list_with_empty ')' stmt						{ $$ = parser->alloc<StatementFnDeclNode>($2, $4, parser->alloc<StatementBlock>($6)); }
-	| T_KWFUNCTION T_IDENTIFIER '(' expr_list_with_empty ')'						{ $$ = parser->alloc<StatementFnDeclNode>($2, $4, parser->alloc<StatementBlock>()); }
+	| T_KWFUNCTION T_IDENTIFIER '(' expr_list_with_empty ')' %prec FN_NOBODY		{ $$ = parser->alloc<StatementFnDeclNode>($2, $4, parser->alloc<StatementBlock>()); }
 	| T_KWFUNCTION T_IDENTIFIER '.' T_IDENTIFIER '(' expr_list_with_empty ')' stmt	{ $$ = parser->alloc<StatementFnDeclNode>($4, $6, parser->alloc<StatementBlock>($8), $2); }
-	| T_KWFUNCTION T_IDENTIFIER '.' T_IDENTIFIER '(' expr_list_with_empty ')'		{ $$ = parser->alloc<StatementFnDeclNode>($4, $6, parser->alloc<StatementBlock>(), $2); }
+	| T_KWFUNCTION T_IDENTIFIER '.' T_IDENTIFIER '(' expr_list_with_empty ')' %prec FN_NOBODY	{ $$ = parser->alloc<StatementFnDeclNode>($4, $6, parser->alloc<StatementBlock>(), $2); }
 	| T_KWPUBLIC stmt_fndecl																{ $$ = $2; $$->setPublic(true); }
 	;
 
@@ -300,15 +333,15 @@ constant:
 	| expr_strconst
 	;
 
-constant_neg:
-    '-' T_INT           { $$ = parser->alloc<ExpressionIntegerNode>(-$2); }
-    | '-' T_FLOAT       { $$ = parser->alloc<ExpressionNumberNode>($2); }
-    ;
 
 primary:
 	constant			{ $$ = $1;}
 	| expr_ident		{ $$ = $1; }
+	| T_KWCAST_INT		{ $$ = parser->alloc<ExpressionIdentifierNode>(parser->saveString("int", 3)); }
+	| T_GS1CMD0			{ $$ = parser->alloc<ExpressionIdentifierNode>($1); }
+	| T_KWCAST_FLOAT	{ $$ = parser->alloc<ExpressionIdentifierNode>(parser->saveString("float", 5)); }
 	| '(' expr ')'		{ $$ = $2; }
+	| T_GS1STRCMP		{ $$ = parser->makeGs1StrCompare($1); }
 	;
 
 postfix:
@@ -331,11 +364,14 @@ postfix:
 			$$ = parser->alloc<ExpressionPostfixNode>(n);
 	}
 
-	| postfix '.' primary							{ $1->addNode($3); }
+	| postfix '.' primary							{ if (auto *c = parser->enumMemberAccess($1, $3); c != nullptr) $1->nodes.back() = c; else $1->addNode($3); }
 	;
 
 expr:
 	postfix								{ $$ = ast::checkPostfixNode($1); }
+	| expr_new							{ $$ = $1; }
+	| '@' expr							{ $$ = parser->alloc<ExpressionStrConcatNode>(parser->alloc<ExpressionStringConstNode>(parser->saveString("", 0)), $2, $1); }
+	| '+' expr %prec '!'				{ $$ = $2; }
 	| expr_cast							{ $$ = $1; }
 	| expr_arraylist					{ $$ = $1; }
 	| expr_ops_binary 					{ $$ = $1; }
@@ -347,7 +383,6 @@ expr:
 
 expr_ops_unary:
 	'-' expr 						{ $$ = parser->alloc<ExpressionUnaryOpNode>($2, ExpressionOp::UnaryMinus, true); }
-	| '@' expr						{ $$ = parser->alloc<ExpressionUnaryOpNode>($2, ExpressionOp::UnaryStringCast, true); }
 	| '!' expr 						{ $$ = parser->alloc<ExpressionUnaryOpNode>($2, ExpressionOp::UnaryNot, true); }
 	| T_OPBWINVERT expr 			{ $$ = parser->alloc<ExpressionUnaryOpNode>($2, ExpressionOp::BitwiseInvert, true); }
 	| T_OPDECREMENT expr 			{ $$ = parser->alloc<ExpressionUnaryOpNode>($2, ExpressionOp::Decrement, true); }
@@ -368,8 +403,8 @@ expr_ops_binary:
 	| expr T_OPBWXOR expr	 		{ $$ = parser->alloc<ExpressionBinaryOpNode>($1, $3, ExpressionOp::BitwiseXor); }
 	| expr T_OPBWLSHIFT expr		{ $$ = parser->alloc<ExpressionBinaryOpNode>($1, $3, ExpressionOp::BitwiseLeftShift); }
 	| expr T_OPBWRSHIFT expr		{ $$ = parser->alloc<ExpressionBinaryOpNode>($1, $3, ExpressionOp::BitwiseRightShift); }
-	| expr '=' expr				 	{ $$ = parser->alloc<ExpressionBinaryOpNode>($1, $3, ExpressionOp::Assign, true); }
-	| expr '=' expr_assignment		{ $$ = parser->alloc<ExpressionBinaryOpNode>($1, $3, ExpressionOp::Assign, true); }
+	| expr '=' expr				 	{ $$ = parser->makeAssign($1, $3); }
+	| expr '=' expr_assignment		{ $$ = parser->makeAssign($1, $3); }
 	| expr '@' expr		 			{ $$ = parser->alloc<ExpressionStrConcatNode>($1, $3, $2); }
 
 	| expr T_OPADDASSIGN expr		{ $$ = parser->alloc<ExpressionBinaryOpNode>($1, $3, ExpressionOp::PlusAssign, true); }
@@ -384,8 +419,7 @@ expr_ops_binary:
 	;
 
 expr_assignment:
-	expr_new											{ $$ = $1; }
-	| expr_functionobj									{ $$ = $1; }
+	expr_functionobj									{ $$ = $1; }
 	| '{' '}'											{ $$ = parser->alloc<ExpressionListNode>(nullptr); }
 	;
 
@@ -407,6 +441,8 @@ expr_ops_comparison:
 expr_ops_in:
 	expr T_KWIN '|' expr ',' expr '|'			{ $$ = parser->alloc<ExpressionInOpNode>($1, $4, $6); }
 	| expr T_KWIN '<' expr ',' expr '>'			{ $$ = parser->alloc<ExpressionInOpNode>($1, $4, $6); }
+	| expr T_KWIN '|' expr ',' expr '>'			{ $$ = parser->alloc<ExpressionInOpNode>($1, $4, $6); }
+	| expr T_KWIN '<' expr ',' expr '|'			{ $$ = parser->alloc<ExpressionInOpNode>($1, $4, $6); }
 	| expr T_KWIN expr							{ $$ = parser->alloc<ExpressionInOpNode>($1, $3, nullptr); }
 	;
 	
@@ -438,16 +474,17 @@ expr_cast:
 	;
 
 array_idx:
-	'[' T_INT ']'									{ $$ = $2; }
+	'[' expr ']'									{ $$ = $2; }
 	;
 
 array_idx_list:
 	array_idx_list array_idx						{ $$ = $1; $$->push_back($2); }
-	| array_idx										{ $$ = new std::vector<int>(); $$->push_back($1); }
+	| array_idx										{ $$ = new std::vector<ExpressionNode *>(); $$->push_back($1); }
 	;
 
 expr_new:
 	T_KWNEW expr_ident '(' expr_list_with_empty ')'	{ $$ = parser->alloc<ExpressionNewObjectNode>($2, $4); }
+	| T_KWNEW '(' expr ')' '(' expr_list_with_empty ')'	{ $$ = parser->alloc<ExpressionNewObjectNode>($3, $6); }
 	| T_KWNEW array_idx_list						{ $$ = parser->alloc<ExpressionNewArrayNode>($2); }
 	;
 

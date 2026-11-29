@@ -73,6 +73,27 @@ Node::~Node()
 #endif
 }
 
+void conditionAssignToEquals(ExpressionNode *node)
+{
+	if (node == nullptr)
+		return;
+	if (node->NodeType() == ExpressionBinaryOpNode::NodeName)
+	{
+		auto bin = static_cast<ExpressionBinaryOpNode *>(node);
+		if (bin->op == ExpressionOp::Assign)
+		{
+			bin->op = ExpressionOp::Equal;
+			bin->assignment = false;
+			bin->isAssignment = false;
+			bin->left->isAssignment = false;
+		}
+		conditionAssignToEquals(bin->left);
+		conditionAssignToEquals(bin->right);
+	}
+	else if (node->NodeType() == ExpressionUnaryOpNode::NodeName)
+		conditionAssignToEquals(static_cast<ExpressionUnaryOpNode *>(node)->expr);
+}
+
 void StatementBlock::append(StatementNode *node)
 {
 	if (node)
@@ -106,6 +127,7 @@ StatementForNode::StatementForNode(ExpressionNode *init, ExpressionNode *cond, E
 {
 	takeOwnership(init, cond, postop, block);
 	inspectNodeForUnary(postop);
+	statementBody(block);
 }
 
 namespace ast

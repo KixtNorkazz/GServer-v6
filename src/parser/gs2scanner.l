@@ -7,7 +7,10 @@
 }
 
 %{
+#include <cstring>
 #include "Parser.h"
+#include <string>
+#include <unordered_set>
 #include "ast/ast.h"
 
 #define YY_DECL int yylex(YYSTYPE * yylval_param, YYLTYPE * yylloc_param, YY_EXTRA_TYPE parser, yyscan_t yyscanner)
@@ -23,11 +26,37 @@ DIGIT		 [0-9]
 ALPHA		 [a-zA-Z_$]
 ALPHANUM	 [a-zA-Z_0-9]
 char_const   '(\\.|[^'])'
-string_const \"(\\.|[^"])*\"
+string_const \"(\\.|[^"\\])*\"
 HEXNUM		 [a-fA-F0-9]
 %x C_COMMENT
+%s GS1ARG
+%x GS1NAME
 
 %%
+		if (yyextra->gs1Pending) { const int t = yyextra->gs1Pending; yyextra->gs1Pending = 0; if (t == ';') BEGIN(INITIAL); return t; }
+
+#[A-Za-z][A-Za-z0-9]*	{ yylval->sval = yyextra->saveString(yytext, yyleng); return T_IDENTIFIER; }
+<GS1NAME>[ \t]+	{ }
+<GS1NAME>[A-Za-z_][A-Za-z0-9_\-\.\/]*	{
+				BEGIN(GS1ARG);
+				std::string w(yytext, yyleng); for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+				if (w.starts_with("this") || w.starts_with("temp") || w.starts_with("player") || w.starts_with("client") || w.starts_with("server") || w.starts_with("params") || w.find('.') == std::string::npos && w.find('-') == std::string::npos && w.find('/') == std::string::npos)
+					yyless(0);
+				else { yylval->sval = yyextra->saveString(yytext, yyleng); return T_STRCONSTANT; }
+			}
+<GS1NAME>.|\n	{ BEGIN(GS1ARG); yyless(0); }
+<GS1ARG>";"		{ yyextra->gs1Braces = 0; BEGIN(INITIAL); return ';'; }
+<GS1ARG>"{"		{ yyextra->gs1Braces++; return '{'; }
+<GS1ARG>";"/[ \t\r\n]*"}"	{ if (yyextra->gs1Braces == 0) { BEGIN(INITIAL); return ';'; } }
+<GS1ARG>"}"/[ \t\r\n]*[;,)]	{ if (yyextra->gs1Braces > 0) { yyextra->gs1Braces--; return '}'; } BEGIN(INITIAL); yyless(0); return ';'; }
+<GS1ARG>"}"		{
+				if (yyextra->gs1Braces > 0) { if (--yyextra->gs1Braces == 0) yyextra->gs1Pending = ';'; return '}'; }
+				BEGIN(INITIAL); yyless(0); return ';'; }
+<GS1ARG>[0-9]+/[ \t]*\r?\n[ \t\r\n]*[0-9]	{
+				if (yyextra->gs1Braces > 0) yyextra->gs1Pending = ',';
+				yylval->ival = atoi(yytext); return T_INT; }
+<GS1ARG>[A-Za-z0-9_\-]+(\.[A-Za-z0-9_\-]+)*\.(?i:png|gif|mng|gani|wav|mp3|ogg|jpg|nw|gmap|txt)	{ yylval->sval = yyextra->saveString(yytext, yyleng); return T_STRCONSTANT; }
+<GS1ARG>#[A-Za-z0-9]+(\([0-9]+\))?	{ yylval->sval = yyextra->saveString(yytext, yyleng); return T_STRCONSTANT; }
 
 [ \t]	{}; // ignore all whitespace
 \n		{ yyextra->lineNumber++; yyextra->columnNumber = 0; };
@@ -54,6 +83,8 @@ HEXNUM		 [a-fA-F0-9]
 "<>"	{return T_OPNOTEQUALS;}
 "<"		{return '<';}
 "<="	{return T_OPLESSTHANEQUAL;}
+"==<"	{return T_OPLESSTHANEQUAL;}
+"==>"	{return T_OPGREATERTHANEQUAL;}
 "=<"	{return T_OPLESSTHANEQUAL;}
 ">"		{return '>';}
 ">="	{return T_OPGREATERTHANEQUAL;}
@@ -96,6 +127,13 @@ HEXNUM		 [a-fA-F0-9]
 "elseif"	{return T_KWELSEIF;}
 "for"		{return T_KWFOR;}
 "while"		{return T_KWWHILE;}
+"do"/[ \t\r\n]*"{"	{return T_KWDO;}
+^[ \t]*{ALPHA}{ALPHANUM}*[ \t]*":"/[ \t]*(\r?\n|"//"|"for"|"while"|"switch"|"do"|"{")	{
+				int a = 0; while (yytext[a] == ' ' || yytext[a] == '\t') ++a;
+				int b = a; while (b < yyleng && yytext[b] != ' ' && yytext[b] != '\t' && yytext[b] != ':') ++b;
+				std::string w(yytext + a, b - a);
+				if (w == "default" || w == "case" || w == "public" || w == "private" || w == "protected") { yyless(b); if (w == "default") return T_KWDEFAULT; if (w == "case") return T_KWCASE; yylval->sval = yyextra->saveString(yytext + a, b - a); return T_IDENTIFIER; }
+				yylval->sval = yyextra->saveString(yytext + a, b - a); return T_LABEL; }
 "break"		{return T_KWBREAK;}
 "continue"	{return T_KWCONTINUE;}
 "return"	{return T_KWRETURN;}
@@ -123,13 +161,35 @@ HEXNUM		 [a-fA-F0-9]
 "//".*				{ /* Comment at end of file */ }
 
 "/*"				{ BEGIN(C_COMMENT); }
+"*/"				{ }
 <C_COMMENT>"*/"		{ BEGIN(INITIAL); }
 <C_COMMENT>\n		{ yyextra->lineNumber++;yyextra->columnNumber = 0; }
 <C_COMMENT>.		{ }
 
+(?i:message|say2)[ \t\r\n]+([^;(\"=!<>+/%&|@\-\. \t\r\n][^;]*)?/";"	{
+				for (int i = 0; i < yyleng; ++i) if (yytext[i] == '\n') yyextra->lineNumber++;
+				yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1TEXTCMD; }
+(?i:setcharprop|setplayerprop)[ \t]+#[A-Za-z0-9]+(\([0-9]+\))?[ \t]*,[ \t]*([^;"#(){}\[\]@+*/=<>\n \t]+([ \t]+[^;"#(){}\[\]@+*/=<>\n \t]+)+|[^;"#(){}\[\]@+*/=<>\n \t,]*[?'!:][^;"#(){}\[\]@+*/=<>\n \t,]*)/[ \t]*";"	{
+				const char *c = std::strchr(yytext, ','); const char *v = c + 1; while (*v == ' ' || *v == '\t') ++v;
+				std::string low(v); for (auto& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+				bool path = false; for (const char *pf : {"this.", "temp.", "player.", "client.", "clientr.", "server.", "serverr.", "params"}) path = path || low.rfind(pf, 0) == 0;
+				if (path) { int n = 0; while (n < yyleng && yytext[n] != ' ' && yytext[n] != '\t') ++n; yyless(n); yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; BEGIN(GS1ARG); return T_GS1CMD; }
+				yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1PROPCMD; }
+(?i:strequals|strcontains|startswith)[ \t]*"("[ \t]*#[A-Za-z][A-Za-z0-9]*[ \t]*,[ \t]*[^(),;"#\[\]@+*/=<>\n \t]+([ \t]+[^(),;"#\[\]@+*/=<>\n \t]+)+[ \t]*")"	{
+				yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1STRCMP; }
+(?i:addtiledef2?)[ \t]+[^;\n(][^;\n]*	{yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1RAWCMD;}
+(?i:addstring|changeimgcolors|changeimgmode|changeimgpart|changeimgvis|changeimgzoom|changezoom|deletestring|freezeplayer|hideimg|hideimgs|hitcompu|hitnpc|hitplayer|insertstring|join|lay|lay2|message|move|play|playersetani|playlooped|putbomb|putcomp|putexplosion|putexplosion2|putleaps|putnpc|removeitem|removestring|replacestring|say|say2|sendtonc|sendtorc|setani|setarray|setbeltcolor|setbody|setcharani|setchargender|setcharprop|setcoatcolor|setcoloreffect|seteffect|seteffectmode|setfocus|setgif|sethead|setimg|setimgpart|setlevel|setlevel2|setmap|setminimap|setplayerdir|setplayerprop|setshape|setshape2|setshield|setshoecolor|setskincolor|setsleevecolor|setstring|setsword|settimer|setzoomeffect|shootarrow|shootball|shootfireball|shootfireblast|shootnuke|showani|showani2|showimg|showimg2|showpoly|showpoly2|showstats|showtext|showtext2|sleep|stopsound|timereverywhere|tokenize|toweapons|triggeraction)[ \t]+/[A-Za-z0-9_"'.\-#] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; { std::string w(yytext, n); for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+	static const std::unordered_set<std::string> nameFirst = {"join", "play", "playersetani", "playlooped", "setani", "setcharani", "setgif", "setimg", "setlevel", "setlevel2", "showani"};
+	if (nameFirst.contains(w)) BEGIN(GS1NAME); else BEGIN(GS1ARG); } return T_GS1CMD;}
+(?i:blockagain|blockagainlocal|removetiledefs|canbecarried|canbepulled|canbepushed|cannotbecarried|cannotbepulled|cannotbepushed|destroy|disabledefmovement|disableweapons|dontblock|dontblocklocal|drawaslight|drawoverplayer|drawunderplayer|enabledefmovement|enablefeatures|enableweapons|followplayer|freezeplayer2|hide|hidelocal|hideplayer|hidesword|noplayerkilling|resetfocus|show|showcharacter|showlocal|showstats|stopmidi|stopsound|takeplayercarry|takeplayerhorse|throwcarry|toinventory|unfreezeplayer)[ \t]*/[ \t\r\n]*[;}] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; BEGIN(GS1ARG); return T_GS1CMD0;}
+
 0x{HEXNUM}+			{yylval->ival = std::stoul(yytext, nullptr, 16); return T_INT;}
 {DIGIT}*\.{DIGIT}+	{yylval->sval = yyextra->saveString(yytext, yyleng); return T_FLOAT;}
-{DIGIT}+			{yylval->ival = atoi(yytext); return T_INT;}
+{DIGIT}*\.{DIGIT}+[fF]	{yylval->sval = yyextra->saveString(yytext, yyleng - 1); return T_FLOAT;}
+{DIGIT}+[fF]		{yylval->sval = yyextra->saveString(yytext, yyleng - 1); return T_FLOAT;}
+{DIGIT}+			{
+				if (yyleng > 10 || (yyleng == 10 && std::strcmp(yytext, "2147483647") > 0)) { yylval->sval = yyextra->saveString(yytext, yyleng); return T_FLOAT; }
+				yylval->ival = atoi(yytext); return T_INT;}
 {ALPHA}{ALPHANUM}*	{yylval->sval = yyextra->saveString(yytext, yyleng); return T_IDENTIFIER;}
 {ALPHA}{ALPHANUM}*(::{ALPHA}{ALPHANUM}*)+ {yylval->sval = yyextra->saveString(yytext, yyleng); return T_IDENTIFIER;}
 {string_const}		{yylval->sval = yyextra->saveString(yytext+1, yyleng - 2, true); return T_STRCONSTANT;}

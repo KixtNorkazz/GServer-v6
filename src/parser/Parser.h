@@ -68,6 +68,8 @@ class ParserContext
 	// Accessed by bison
 	public:
 		int lineNumber;
+		int gs1Braces = 0;
+		int gs1Pending = 0;
 		int columnNumber;
 
 		std::string * saveString(const char* str, int length, bool unquote = false);
@@ -76,9 +78,17 @@ class ParserContext
 		/*
 		 * Add/get constants - used by bison during parsing
 		 */
+		StatementNode * makeGs1Command(std::string *name, std::vector<ExpressionNode *> *args);
+		StatementNode * makeGs1RawCommand(std::string *text);
+		StatementNode * makeGs1TextCommand(std::string *text);
+		StatementNode * makeGs1PropCommand(std::string *text);
+		ExpressionNode * makeGs1StrCompare(std::string *text);
+		StatementNode * orEmpty(StatementNode *body) { return body ? body : static_cast<StatementNode *>(alloc<StatementBlock>()); }
+		ExpressionBinaryOpNode * makeAssign(ExpressionNode *left, ExpressionNode *right);
 		void addConstant(const std::string& ident, ExpressionIdentifierNode *node);
 		void addConstant(const std::string& ident, ExpressionNode *node);
 		ExpressionNode * getConstant(const std::string& key) const;
+		ExpressionNode * enumMemberAccess(ExpressionPostfixNode *object, ExpressionNode *member);
 
 		/*
 		 * Add the enum to the current constant space, used by bison when parsing
@@ -179,10 +189,6 @@ inline StatementBlock * ParserContext::getRootStatement() const
 	return programNode;
 }
 
-inline void ParserContext::setRootStatement(StatementBlock *block)
-{
-	programNode = block;
-}
 
 /*
  * Push errors to the error service

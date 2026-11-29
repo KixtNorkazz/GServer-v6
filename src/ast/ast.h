@@ -53,6 +53,11 @@ public:
 	Node *parent;
 };
 
+void inspectNodeForUnary(Node *node);
+inline void statementBody(Node *node) { if (node) inspectNodeForUnary(node); }
+class ExpressionNode;
+void conditionAssignToEquals(ExpressionNode *node);
+
 class StatementNode : public Node
 {
 public:
@@ -61,6 +66,8 @@ public:
 	StatementNode() : Node() { }
 
 	virtual bool isStatementNode() const { return true; }
+
+	std::string stmtLabel;
 };
 
 class ExpressionNode : public StatementNode
@@ -216,7 +223,10 @@ public:
 	}
 
 	virtual ExpressionType expressionType() const {
-		return nodes.back()->expressionType();
+		auto type = nodes.back()->expressionType();
+		if (nodes.size() > 1 && (type == ExpressionType::EXPR_STRING || type == ExpressionType::EXPR_NUMBER || type == ExpressionType::EXPR_INTEGER))
+			return ExpressionType::EXPR_IDENT;
+		return type;
 	}
 
 	void addNode(ExpressionNode* node)
@@ -560,7 +570,7 @@ class ExpressionNewArrayNode : public ExpressionNode
 public:
 	_NodeName("ExpressionNewArrayNode");
 
-	ExpressionNewArrayNode(std::vector<int> *dim = nullptr)
+	ExpressionNewArrayNode(std::vector<ExpressionNode *> *dim = nullptr)
 		: ExpressionNode()
 	{
 		if (dim)
@@ -568,12 +578,14 @@ public:
 			dimensions = std::move(*dim);
 			delete dim;
 		}
+		for (const auto& node : dimensions)
+			takeOwnership(node);
 	}
 
 	virtual std::string toString() const {
 		std::string str("new");
 		for (const auto& dim : dimensions)
-			str.append("[").append(std::to_string(dim)).append("]");
+			str.append("[").append(dim->toString()).append("]");
 
 		return str;
 	}
@@ -582,7 +594,7 @@ public:
 		return ExpressionType::EXPR_ARRAY;
 	}
 
-	std::vector<int> dimensions;
+	std::vector<ExpressionNode *> dimensions;
 };
 
 class ExpressionNewObjectNode : public ExpressionNode
@@ -683,6 +695,9 @@ public:
 		: StatementNode(), expr(expr), thenBlock(thenBlock), elseBlock(elseBlock)
 	{
 		takeOwnership(expr, thenBlock, elseBlock);
+		conditionAssignToEquals(expr);
+		statementBody(thenBlock);
+		statementBody(elseBlock);
 	}
 
 	ExpressionNode *expr;
@@ -716,6 +731,7 @@ public:
 	bool pub;
 	bool emit_prejump;
 	std::string *ident, *objectName;
+	std::string gs1Event;
 	StatementBlock *stmtBlock;
 	std::vector<ExpressionNode *> args;
 };
@@ -749,11 +765,13 @@ class StatementBreakNode : public StatementNode
 public:
 	_NodeName("StatementBreakNode")
 
-	StatementBreakNode()
-		: StatementNode()
+	StatementBreakNode(std::string target = {})
+		: StatementNode(), target(std::move(target))
 	{
 
 	}
+
+	std::string target;
 };
 
 class StatementContinueNode : public StatementNode
@@ -761,11 +779,13 @@ class StatementContinueNode : public StatementNode
 public:
 	_NodeName("StatementContinueNode")
 
-	StatementContinueNode()
-		: StatementNode()
+	StatementContinueNode(std::string target = {})
+		: StatementNode(), target(std::move(target))
 	{
 
 	}
+
+	std::string target;
 };
 
 class StatementReturnNode : public StatementNode
@@ -791,10 +811,13 @@ public:
 		: StatementNode(), expr(expr), block(block)
 	{
 		takeOwnership(expr, block);
+		conditionAssignToEquals(expr);
+		statementBody(block);
 	}
 	
 	ExpressionNode *expr;
 	StatementNode *block;
+	bool doWhile = false;
 };
 
 class StatementWithNode : public StatementNode
@@ -806,6 +829,7 @@ public:
 		: StatementNode(), expr(expr), block(block)
 	{
 		takeOwnership(expr, block);
+		statementBody(block);
 	}
 
 	ExpressionNode *expr;
@@ -834,6 +858,7 @@ public:
 		: StatementNode(), name(name), expr(expr), block(block)
 	{
 		takeOwnership(name, expr, block);
+		statementBody(block);
 	}
 
 	ExpressionNode *name;

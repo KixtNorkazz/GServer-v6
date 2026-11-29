@@ -171,7 +171,8 @@ const BuiltInCmd builtInObjCmds[] = {
 
 	{
 		.name = "link",
-		.op = opcode::OP_OBJ_LINK
+		.op = opcode::OP_OBJ_LINK,
+		.convert_object_op = opcode::OP_CONV_TO_OBJECT
 	},
 
 	{
@@ -215,6 +216,7 @@ const BuiltInCmd builtInObjCmds[] = {
 		.op = opcode::OP_OBJ_STARTS,
 		.convert_object_op = opcode::OP_CONV_TO_STRING,
 		.flags = CmdFlags::CMD_OBJECT_FIRST | CmdFlags::CMD_RETURN_VALUE,
+		.sig = "fs",
 	},
 
 	{
@@ -222,6 +224,7 @@ const BuiltInCmd builtInObjCmds[] = {
 		.op = opcode::OP_OBJ_ENDS,
 		.convert_object_op = opcode::OP_CONV_TO_STRING,
 		.flags = CmdFlags::CMD_OBJECT_FIRST | CmdFlags::CMD_RETURN_VALUE,
+		.sig = "fs",
 	},
 
 	{

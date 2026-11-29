@@ -34,6 +34,7 @@ CompilerResponse GS2Context::compile(const std::string& script)
 		{
 			// Walk the AST tree to produce bytecode
 			GS2CompilerVisitor compilerVisitor(parserContext, builtIn);
+			compilerVisitor.collectFunctionDefaults(stmtBlock);
 			compilerVisitor.Visit(stmtBlock);
 
 			return CompilerResponse{
