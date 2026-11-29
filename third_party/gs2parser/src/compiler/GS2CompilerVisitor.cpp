@@ -844,6 +844,14 @@ void GS2CompilerVisitor::Visit(ExpressionIdentifierNode *node)
 			path->visit(this);
 			return;
 		}
+		if (code == "L")
+		{
+			static std::string sLevel = "level", sName = "name";
+			path->addNode(new ExpressionIdentifierNode(&sLevel));
+			path->addNode(new ExpressionIdentifierNode(&sName));
+			path->visit(this);
+			return;
+		}
 		if (code.size() == 2 && code[0] == 'C' && std::isdigit(static_cast<unsigned char>(code[1])))
 		{
 			path->addNode(new ExpressionIdentifierNode(&sColors));

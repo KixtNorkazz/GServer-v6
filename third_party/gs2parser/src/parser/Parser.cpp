@@ -295,7 +295,12 @@ StatementNode * ParserContext::makeGs1RawCommand(std::string *text)
 			list->push_back(alloc<ExpressionNumberNode>(saveString(num.c_str(), static_cast<int>(num.size()))));
 		}
 		else
-			list->push_back(alloc<ExpressionStringConstNode>(saveString(a.c_str(), static_cast<int>(a.size()))));
+		{
+			if (a.size() >= 2 && a[0] == '#' && std::all_of(a.begin() + 1, a.end(), [](char ch) { return std::isalnum(static_cast<unsigned char>(ch)); }))
+				list->push_back(alloc<ExpressionIdentifierNode>(saveString(a.c_str(), static_cast<int>(a.size()))));
+			else
+				list->push_back(alloc<ExpressionStringConstNode>(saveString(a.c_str(), static_cast<int>(a.size()))));
+		}
 	}
 	for (auto& ch : name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 	auto call = alloc<ExpressionFnCallNode>(alloc<ExpressionIdentifierNode>(saveString(name.c_str(), static_cast<int>(name.size()))), nullptr, list);
