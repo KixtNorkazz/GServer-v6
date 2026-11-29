@@ -52,8 +52,7 @@ enum class ScriptObjectType
 };
 
 /// @brief Binds a source object type with an identifier.
-/// 
-/// The first element is the identifier, which may be an id or a hash.
+/// @details The first element is the identifier, which may be an id or a hash.
 using ScriptObject = std::pair<size_t, ScriptObjectType>;
 
 namespace source
@@ -100,6 +99,7 @@ enum class ScriptEventType : uint8_t
 	PLAYERCHATS,
 	PLAYERHURT,
 	PLAYERDIES,
+	PLAYERKILLED,	// victim, killer
 	COMPUSDIED,
 	NPCWARPED,
 	EXPLODED,
@@ -111,7 +111,7 @@ enum class ScriptEventType : uint8_t
 	PRIVATEMESSAGE,
 	MOVEMENTFINISHED,
 	//
-	SERVERLISTCONNECT,
+	SERVERLISTERCONNECT,
 	TRIGGERACTION,
 
 	COUNT

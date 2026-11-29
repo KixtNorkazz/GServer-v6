@@ -52,7 +52,6 @@ namespace preagonal
 HandlePacketResult PlayerClient::msgPLI_LEVELWARP(CString& pPacket)
 {
 	std::optional<time_t> modTime;
-
 	if (pPacket[0] - 32 == PLI_LEVELWARPMOD)
 		modTime = static_cast<time_t>(pPacket.readGUInt5());
 
@@ -62,29 +61,37 @@ HandlePacketResult PlayerClient::msgPLI_LEVELWARP(CString& pPacket)
 
 	bool success = false;
 
-	// If this is a gmap, in order to prevent the client from glitching out, forcefully warp them to the gmap.
-	if (newLevel.ends_with(".gmap"))
+	// Only allow the client to change their own level if we don't have an NPC server, or if we are allowing clientside links.
+	if (m_server->hasNPCServer() && m_server->cached.forceClientsideLinks.getValue() == false)
 	{
-		success = warp(newLevel, toPixelPosition({0, 0}, pos), modTime);
+		sendPacket(CString() >> (char)PLO_WARPFAILED << newLevel);
 	}
 	else
 	{
-		if (const auto level = m_server->getLoadedLevel(newLevel, shared_from_this()); level != nullptr)
+		// If this is a gmap, in order to prevent the client from glitching out, forcefully warp them to the gmap.
+		if (newLevel.ends_with(".gmap"))
 		{
-			// If this level is part of a gmap, send the static data first, then warp second (so the appear on the correct level).
-			if (level->isGmap() && level->levelName != newLevel)
+			success = warp(newLevel, toPixelPosition({0, 0}, pos), modTime);
+		}
+		else
+		{
+			if (const auto level = m_server->getLoadedLevel(newLevel, shared_from_this()); level != nullptr)
 			{
-				// Send the static data first.
-				const auto subLevel = level->getSubLevelByName(newLevel);
-				success = sendStaticLevelData(subLevel->staticData.lock(), subLevel, modTime);
+				// If this level is part of a gmap, send the static data first, then warp second (so the appear on the correct level).
+				if (level->isGmap() && level->levelName != newLevel)
+				{
+					// Send the static data first.
+					const auto subLevel = level->getSubLevelByName(newLevel);
+					success = sendStaticLevelData(subLevel->staticData.lock(), subLevel, modTime);
 
-				// Now warp.
-				success = success && warp(level, toPixelPosition(Level::getSubLevelOrigin(subLevel).value_or(PixelPosition{}), pos), modTime);
-			}
-			// Otherwise, just enter the level.
-			else
-			{
-				success = enterLevel(level, toPixelPosition({0, 0}, pos), modTime);
+					// Now warp.
+					success = success && warp(level, toPixelPosition(Level::getSubLevelOrigin(subLevel).value_or(PixelPosition{}), pos), modTime);
+				}
+				// Otherwise, just enter the level.
+				else
+				{
+					success = enterLevel(level, toPixelPosition({0, 0}, pos), modTime);
+				}
 			}
 		}
 	}
@@ -417,9 +424,6 @@ HandlePacketResult PlayerClient::msgPLI_CLAIMPKER(CString& pPacket)
 	if (killer == nullptr || killer.get() == this)
 		return HandlePacketResult::Handled;
 
-	// Mark the player as a killer for this session.
-	killer->account.variables.add(GameVariable{.name = "playerkiller", .value = GameValue{true}, .lifetime = variables::Lifetime::NORMAL});
-
 	// Sparring zone rating code.
 	// Uses the glicko rating system.
 	const auto level = getLevel();
@@ -470,8 +474,15 @@ HandlePacketResult PlayerClient::msgPLI_CLAIMPKER(CString& pPacket)
 	}
 	else
 	{
+		// Mark the killer as a killer for this session.
+		killer->account.variables.add(GameVariable{.name = "playerkiller", .value = GameValue{true}, .lifetime = variables::Lifetime::NORMAL});
+
 		// Give a kill to the player who killed me.
 		++killer->account.kills;
+
+		// Queue up a scripting event.
+		if (m_server->hasNPCServer())
+			m_server->getNPCServer()->addEventToControlNPC(ScriptEventType::PLAYERKILLED, source::FromServer(), "empty"s, source::FromPlayer(m_id), source::FromPlayer(killer->getId()));
 
 		// Now, adjust their AP if allowed.
 		if (m_server->cached.enableAPSystem.getValue())
@@ -485,13 +496,19 @@ HandlePacketResult PlayerClient::msgPLI_CLAIMPKER(CString& pPacket)
 				{
 					m_server->cached.apSystemThresholdSeconds[0].getValue(), m_server->cached.apSystemThresholdSeconds[1].getValue(),
 					m_server->cached.apSystemThresholdSeconds[2].getValue(), m_server->cached.apSystemThresholdSeconds[3].getValue(),
-					m_server->cached.apSystemThresholdSeconds[4].getValue()
+					m_server->cached.apSystemThresholdSeconds[4].getValue(), m_server->cached.apSystemThresholdSeconds[5].getValue(),
 				};
 
-				oAp -= (((oAp / 20) + 1) * (account.character.ap / 20));
-				if (oAp < 0) oAp = 0;
-				killer->account.apCounter = (oAp < 20 ? aptime[0] : (oAp < 40 ? aptime[1] : (oAp < 60 ? aptime[2] : (oAp < 80 ? aptime[3] : aptime[4]))));
-				killer->setPropsFromPacket(CString() >> (char)PlayerProp::ALIGNMENT >> (char)oAp, props::SetBy::SERVER);
+				// ReSharper disable once CppTooWideScopeInitStatement
+				const auto diff = ((oAp / 20) + 1) * (account.character.ap / 20);
+				if (oAp > diff) oAp -= diff;
+				else oAp = 0;
+
+				uint8_t apidx = std::clamp(oAp, 0_ui8, 100_ui8) / 20;
+				if (oAp == 99) apidx = 5;
+
+				killer->account.apCounter = aptime[apidx];
+				killer->sendPropsFromResults(killer->setPropWith<PlayerProp::ALIGNMENT>(SetBy::SERVER, oAp));
 			}
 		}
 	}
