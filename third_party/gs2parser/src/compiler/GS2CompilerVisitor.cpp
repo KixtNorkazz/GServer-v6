@@ -1094,6 +1094,19 @@ void GS2CompilerVisitor::Visit(ExpressionFnCallNode *node)
 			}
 	}
 
+	if (!isObjectCall && node->args.size() == 1)
+	{
+		std::string fn = node->funcExpr->toString();
+		for (auto& ch : fn) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+		if (fn == "setani" || fn == "setcharani" || fn == "playersetani")
+		{
+			static std::string sEmpty;
+			auto *empty = new ExpressionStringConstNode(&sEmpty);
+			empty->parent = node;
+			node->args.push_back(empty);
+		}
+	}
+
 	if (!isObjectCall && !_gs1Event.empty())
 	{
 		std::string fn = node->funcExpr->toString();
