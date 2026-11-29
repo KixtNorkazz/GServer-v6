@@ -506,7 +506,7 @@ ExpressionNode * ParserContext::makeGs1StrCompare(std::string *raw)
 
 StatementNode * ParserContext::makeGs1Command(std::string *name, std::vector<ExpressionNode *> *args)
 {
-	static const std::unordered_set<std::string> nameFirst = {"join", "play", "playersetani", "playlooped", "setani", "setcharani", "setgif", "setimg", "setlevel", "setlevel2", "showani"};
+	static const std::unordered_set<std::string> nameFirst = {"join", "loadmap", "play", "playersetani", "playlooped", "setani", "setcharani", "setgif", "setimg", "setlevel", "setlevel2", "showani"};
 	auto list = new std::vector<ExpressionNode *>();
 	if (args)
 	{

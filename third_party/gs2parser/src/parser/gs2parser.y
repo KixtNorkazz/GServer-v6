@@ -187,6 +187,7 @@ stmt_list:
 
 stmt_block:
 	'{' stmt_list '}'		{ $$ = $2; }
+	| '{' stmt_list expr '}'	{ $$ = $2; $$->append($3); }
 	| '{' '}'				{ $$ = parser->alloc<StatementBlock>(); }
 	;
 

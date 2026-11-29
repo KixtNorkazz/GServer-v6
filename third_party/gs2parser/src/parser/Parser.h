@@ -69,6 +69,7 @@ class ParserContext
 	public:
 		int lineNumber;
 		int gs1Braces = 0;
+		bool lastWasNumber = false;
 		int gs1Pending = 0;
 		int columnNumber;
 

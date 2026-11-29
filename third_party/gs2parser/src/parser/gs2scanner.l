@@ -18,7 +18,8 @@
 #include "gs2parser.tab.hh"
 
 #define YY_USER_ACTION \
-    yyextra->columnNumber += yyleng;
+    yyextra->columnNumber += yyleng; \
+    if (!(yyleng == 1 && (yytext[0] == ' ' || yytext[0] == '\t' || yytext[0] == '\r' || yytext[0] == '\n'))) yyextra->lastWasNumber = false;
 
 %}
 
@@ -37,7 +38,7 @@ HEXNUM		 [a-fA-F0-9]
 
 #[A-Za-z][A-Za-z0-9]*	{ yylval->sval = yyextra->saveString(yytext, yyleng); return T_IDENTIFIER; }
 <GS1NAME>[ \t]+	{ }
-<GS1NAME>[A-Za-z_][A-Za-z0-9_\-\.\/]*	{
+<GS1NAME>[A-Za-z_][A-Za-z0-9_\-\.\/:]*	{
 				BEGIN(GS1ARG);
 				std::string w(yytext, yyleng); for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 				if (w.starts_with("this") || w.starts_with("temp") || w.starts_with("player") || w.starts_with("client") || w.starts_with("server") || w.starts_with("params") || w.find('.') == std::string::npos && w.find('-') == std::string::npos && w.find('/') == std::string::npos)
@@ -46,6 +47,10 @@ HEXNUM		 [a-fA-F0-9]
 			}
 <GS1NAME>.|\n	{ BEGIN(GS1ARG); yyless(0); }
 <GS1ARG>";"		{ yyextra->gs1Braces = 0; BEGIN(INITIAL); return ';'; }
+<GS1ARG>","/[ \t\r\n]*"}"	{ if (yyextra->gs1Braces == 0) return ','; }
+<GS1ARG>\n/[ \t\r]*(?i:addstring|blockagain|blockagainlocal|canbecarried|canbepulled|canbepushed|cannotbecarried|cannotbepulled|cannotbepushed|changeimgcolors|changeimgmode|changeimgpart|changeimgvis|changeimgzoom|changezoom|deletestring|destroy|disabledefmovement|disableweapons|dontblock|dontblocklocal|drawaslight|drawoverplayer|drawunderplayer|enabledefmovement|enablefeatures|enableweapons|followplayer|freezeplayer|freezeplayer2|hide|hideimg|hideimgs|hidelocal|hideplayer|hidesword|hitcompu|hitnpc|hitplayer|insertstring|join|lay|lay2|message|move|noplayerkilling|play|playersetani|playlooped|putbomb|putcomp|putexplosion|putexplosion2|putleaps|putnpc|removeitem|removestring|removetiledefs|replacestring|resetfocus|say|say2|sendtonc|sendtorc|setani|setarray|setbeltcolor|setbody|setcharani|setchargender|setcharprop|setcoatcolor|setcoloreffect|seteffect|seteffectmode|setfocus|setgif|sethead|setimg|setimgpart|setlevel|setlevel2|setmap|setminimap|setplayerdir|setplayerprop|setshape|setshape2|setshield|setshoecolor|setskincolor|setsleevecolor|setstring|setsword|settimer|setzoomeffect|shootarrow|shootball|shootfireball|shootfireblast|shootnuke|show|showani|showani2|showcharacter|showimg|showimg2|showlocal|showpoly|showpoly2|showstats|showtext|showtext2|sleep|stopmidi|stopsound|takeplayercarry|takeplayerhorse|throwcarry|timereverywhere|toinventory|tokenize|toweapons|triggeraction|unfreezeplayer)[ \t\r;]	{
+				yyextra->lineNumber++; yyextra->columnNumber = 0;
+				if (yyextra->gs1Braces == 0) { BEGIN(INITIAL); return ';'; } }
 <GS1ARG>"{"		{ yyextra->gs1Braces++; return '{'; }
 <GS1ARG>";"/[ \t\r\n]*"}"	{ if (yyextra->gs1Braces == 0) { BEGIN(INITIAL); return ';'; } }
 <GS1ARG>"}"/[ \t\r\n]*[;,)]	{ if (yyextra->gs1Braces > 0) { yyextra->gs1Braces--; return '}'; } BEGIN(INITIAL); yyless(0); return ';'; }
@@ -59,6 +64,9 @@ HEXNUM		 [a-fA-F0-9]
 <GS1ARG>#[A-Za-z0-9]+(\([0-9]+\))?	{ yylval->sval = yyextra->saveString(yytext, yyleng); return T_STRCONSTANT; }
 
 [ \t]	{}; // ignore all whitespace
+<INITIAL>\n/[ \t\r]*[A-Za-z_]	{
+				yyextra->lineNumber++; yyextra->columnNumber = 0;
+				if (yyextra->lastWasNumber) { yyextra->lastWasNumber = false; return ';'; } }
 \n		{ yyextra->lineNumber++; yyextra->columnNumber = 0; };
 "."		{return '.';}
 ","		{return ',';}
@@ -175,19 +183,20 @@ HEXNUM		 [a-fA-F0-9]
 				bool path = false; for (const char *pf : {"this.", "temp.", "player.", "client.", "clientr.", "server.", "serverr.", "params"}) path = path || low.rfind(pf, 0) == 0;
 				if (path) { int n = 0; while (n < yyleng && yytext[n] != ' ' && yytext[n] != '\t') ++n; yyless(n); yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; BEGIN(GS1ARG); return T_GS1CMD; }
 				yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1PROPCMD; }
-(?i:strequals|strcontains|startswith)[ \t]*"("[ \t]*#[A-Za-z][A-Za-z0-9]*[ \t]*,[ \t]*[^(),;"#\[\]@+*/=<>\n \t]+([ \t]+[^(),;"#\[\]@+*/=<>\n \t]+)+[ \t]*")"	{
+(?i:strequals|strcontains|startswith)[ \t]*"("[ \t]*#[A-Za-z][A-Za-z0-9]*[ \t]*,[ \t]*"/"?[^(),;"#\[\]@+*/=<>\n \t]+([ \t]+[^(),;"#\[\]@+*/=<>\n \t]+)+[ \t]*")"	{
 				yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1STRCMP; }
 (?i:addtiledef2?)[ \t]+[^;\n(][^;\n]*	{yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1RAWCMD;}
-(?i:addstring|changeimgcolors|changeimgmode|changeimgpart|changeimgvis|changeimgzoom|changezoom|deletestring|freezeplayer|hideimg|hideimgs|hitcompu|hitnpc|hitplayer|insertstring|join|lay|lay2|message|move|play|playersetani|playlooped|putbomb|putcomp|putexplosion|putexplosion2|putleaps|putnpc|removeitem|removestring|replacestring|say|say2|sendtonc|sendtorc|setani|setarray|setbeltcolor|setbody|setcharani|setchargender|setcharprop|setcoatcolor|setcoloreffect|seteffect|seteffectmode|setfocus|setgif|sethead|setimg|setimgpart|setlevel|setlevel2|setmap|setminimap|setplayerdir|setplayerprop|setshape|setshape2|setshield|setshoecolor|setskincolor|setsleevecolor|setstring|setsword|settimer|setzoomeffect|shootarrow|shootball|shootfireball|shootfireblast|shootnuke|showani|showani2|showimg|showimg2|showpoly|showpoly2|showstats|showtext|showtext2|sleep|stopsound|timereverywhere|tokenize|toweapons|triggeraction)[ \t]+/[A-Za-z0-9_"'.\-#] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; { std::string w(yytext, n); for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-	static const std::unordered_set<std::string> nameFirst = {"join", "play", "playersetani", "playlooped", "setani", "setcharani", "setgif", "setimg", "setlevel", "setlevel2", "showani"};
+(?i:addstring|changeimgcolors|changeimgmode|changeimgpart|changeimgvis|changeimgzoom|changezoom|deletestring|freezeplayer|hideimg|hideimgs|hitcompu|hitnpc|hitplayer|insertstring|join|lay|loadmap|lay2|message|move|play|playersetani|playlooped|putbomb|putcomp|putexplosion|putexplosion2|putleaps|putnpc|removeitem|removestring|replacestring|say|say2|sendtonc|sendtorc|setani|setarray|setbeltcolor|setbody|setcharani|setchargender|setcharprop|setcoatcolor|setcoloreffect|seteffect|seteffectmode|setfocus|setgif|sethead|setimg|setimgpart|setlevel|setlevel2|setmap|setminimap|setplayerdir|setplayerprop|setshape|setshape2|setshield|setshoecolor|setskincolor|setsleevecolor|setstring|setsword|settimer|setzoomeffect|shootarrow|shootball|shootfireball|shootfireblast|shootnuke|showani|showani2|showimg|showimg2|showpoly|showpoly2|showstats|showtext|showtext2|sleep|stopsound|timereverywhere|tokenize|toweapons|triggeraction)[ \t]+/[A-Za-z0-9_"'.\-#,] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; { std::string w(yytext, n); for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+	static const std::unordered_set<std::string> nameFirst = {"join", "loadmap", "play", "playersetani", "playlooped", "setani", "setcharani", "setgif", "setimg", "setlevel", "setlevel2", "showani"};
 	if (nameFirst.contains(w)) BEGIN(GS1NAME); else BEGIN(GS1ARG); } return T_GS1CMD;}
 (?i:blockagain|blockagainlocal|removetiledefs|canbecarried|canbepulled|canbepushed|cannotbecarried|cannotbepulled|cannotbepushed|destroy|disabledefmovement|disableweapons|dontblock|dontblocklocal|drawaslight|drawoverplayer|drawunderplayer|enabledefmovement|enablefeatures|enableweapons|followplayer|freezeplayer2|hide|hidelocal|hideplayer|hidesword|noplayerkilling|resetfocus|show|showcharacter|showlocal|showstats|stopmidi|stopsound|takeplayercarry|takeplayerhorse|throwcarry|toinventory|unfreezeplayer)[ \t]*/[ \t\r\n]*[;}] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; BEGIN(GS1ARG); return T_GS1CMD0;}
 
-0x{HEXNUM}+			{yylval->ival = std::stoul(yytext, nullptr, 16); return T_INT;}
-{DIGIT}*\.{DIGIT}+	{yylval->sval = yyextra->saveString(yytext, yyleng); return T_FLOAT;}
-{DIGIT}*\.{DIGIT}+[fF]	{yylval->sval = yyextra->saveString(yytext, yyleng - 1); return T_FLOAT;}
-{DIGIT}+[fF]		{yylval->sval = yyextra->saveString(yytext, yyleng - 1); return T_FLOAT;}
+0x{HEXNUM}+			{yyextra->lastWasNumber = true; yylval->ival = std::stoul(yytext, nullptr, 16); return T_INT;}
+{DIGIT}*\.{DIGIT}+	{yyextra->lastWasNumber = true; yylval->sval = yyextra->saveString(yytext, yyleng); return T_FLOAT;}
+{DIGIT}*\.{DIGIT}+[fF]	{yyextra->lastWasNumber = true; yylval->sval = yyextra->saveString(yytext, yyleng - 1); return T_FLOAT;}
+{DIGIT}+[fF]		{yyextra->lastWasNumber = true; yylval->sval = yyextra->saveString(yytext, yyleng - 1); return T_FLOAT;}
 {DIGIT}+			{
+				yyextra->lastWasNumber = true;
 				if (yyleng > 10 || (yyleng == 10 && std::strcmp(yytext, "2147483647") > 0)) { yylval->sval = yyextra->saveString(yytext, yyleng); return T_FLOAT; }
 				yylval->ival = atoi(yytext); return T_INT;}
 {ALPHA}{ALPHANUM}*	{yylval->sval = yyextra->saveString(yytext, yyleng); return T_IDENTIFIER;}
