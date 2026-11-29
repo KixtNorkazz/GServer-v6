@@ -1355,7 +1355,10 @@ void fn_hide(GS1Visitor* visitor, const std::vector<GS1ScriptValue*>& arguments)
 	{
 		const auto server = BabyDI::Get<Server>();
 		if (const auto npc = server->getNPC(source.value().first); npc != nullptr)
+		{
 			npc->setPropWith<NPCProp::VISFLAGS>(SetBy::SERVER, static_cast<uint8_t>(npc->visFlags & ~PROPID(NPCVisFlags::VISIBLE)));
+			if (std::getenv("GS2_DEBUG") != nullptr) log::printLine(log::script, "GS1 debug: hide NPC {} in {}", npc->id, npc->getLevelName());
+		}
 	}
 }
 

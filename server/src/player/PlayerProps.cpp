@@ -442,6 +442,12 @@ SetResults Player::setProp(PlayerProp prop, SetBy setBy, PropertyBase* base)
 				if (!player->processChat(account.character.chatMessage))
 				{
 					m_server->queueNPCEvent(level, getGlobalPosition(), ScriptEventType::PLAYERCHATS, source::FromPlayer(m_id));
+					if (std::getenv("GS2_DEBUG") != nullptr && level != nullptr)
+					{
+						size_t n = 0;
+						for ([[maybe_unused]] const auto id : level->findNPCsInRangeByDistance(getGlobalPosition(), m_server->getSettings().get<uint32_t>("eventdistance").value_or(64) * 16)) ++n;
+						log::printLine(log::script, "GS1 debug: playerchats from {} in {} at {},{}: {} NPCs", account.name, level->levelName, getGlobalPosition().x() / 16, getGlobalPosition().y() / 16, n);
+					}
 
 					CString chat = account.character.chatMessage;
 					int found = m_server->getWordFilter().apply(this, chat, FILTER_CHECK_CHAT);
