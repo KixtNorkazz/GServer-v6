@@ -49,3 +49,11 @@ Next steps:
 ## Documentation
 
 Documentation is available in the `/docs/` folder.
+
+## GServer-v6
+
+A fork of GServer-v2 with server-side GS2: a VM runs compiled GS2 on the server,
+and the gs2parser in `third_party/gs2parser` adds GS1 compatibility for v6 clients.
+
+Inspired by Thomas Young and Jean-François Champollion, who read the hieroglyphs
+from the Rosetta Stone: GS2 on serverside made possible by Kixt whipping Claude.
