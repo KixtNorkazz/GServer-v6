@@ -64,6 +64,8 @@ HandlePacketResult PlayerClient::msgPLI_LEVELWARP(CString& pPacket)
 	// Only allow the client to change their own level if we don't have an NPC server, or if we are allowing clientside links.
 	if (m_server->hasNPCServer() && m_server->cached.forceClientsideLinks.getValue() == false)
 	{
+		if (std::getenv("GS2_DEBUG") != nullptr)
+			log::printLine(log::script, "GS2 debug: refused level change from {}: {} at {},{} (NPC-server, clientsidelinks = false)", account.name, newLevel, pos.x() / 16.0, pos.y() / 16.0);
 		sendPacket(CString() >> (char)PLO_WARPFAILED << newLevel);
 	}
 	else
