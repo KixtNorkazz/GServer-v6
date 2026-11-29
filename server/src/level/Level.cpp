@@ -2598,6 +2598,34 @@ std::optional<const LevelLink*> Level::getLink(const TilePosition& position, con
 		}
 	}
 
+	if (isGmap() && part->mapPosition.has_value())
+	{
+		const auto here = part->mapPosition.value();
+		for (int dy = -1; dy <= 1; ++dy)
+		{
+			for (int dx = -1; dx <= 1; ++dx)
+			{
+				if (dx == 0 && dy == 0) continue;
+				const int nx = here.x() + dx, ny = here.y() + dy;
+				if (nx < 0 || ny < 0 || nx >= m_map->size.width() || ny >= m_map->size.height()) continue;
+				const auto neighbour = getSubLevelAtPosition(MapPosition{static_cast<int16_t>(nx), static_cast<int16_t>(ny)});
+				if (neighbour == nullptr) continue;
+				const auto ndata = neighbour->staticData.lock();
+				if (ndata == nullptr) continue;
+				const int lx = static_cast<int>(std::floor(position.x())) - nx * 64;
+				const int ly = static_cast<int>(std::floor(position.y())) - ny * 64;
+				for (const auto& link : ndata->links)
+				{
+					if (excludeOverworld && link.isProbableMapLink())
+						continue;
+					const auto& bbox = link.getBoundingBox();
+					if (lx >= bbox.position.x() && lx < bbox.position.x() + bbox.size.width() && ly >= bbox.position.y() && ly < bbox.position.y() + bbox.size.height())
+						return std::make_optional(&link);
+				}
+			}
+		}
+	}
+
 	return std::nullopt;
 }
 

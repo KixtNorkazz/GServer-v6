@@ -1669,6 +1669,16 @@ bool Server::deleteNPC(const std::shared_ptr<NPC>& npc, const bool eraseFromLeve
 			}
 		}
 	}
+	else if (const std::string levelName = npc->getLevelName(); !levelName.empty())
+	{
+		for (auto& p : m_playerList | std::views::values)
+		{
+			if (std::dynamic_pointer_cast<PlayerClient>(p) != nullptr)
+				p->sendPacket(CString() >> (char)PLO_NPCDEL2 >> (char)levelName.length() << levelName >> (int)npc->id);
+			else if (p->isNC())
+				p->sendPacket(CString() >> (char)PLO_NC_NPCDELETE >> (int)npc->id);
+		}
+	}
 
 	return true;
 }

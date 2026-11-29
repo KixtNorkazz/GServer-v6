@@ -2311,7 +2311,15 @@ void GS2ServerHost::update()
 		if (w && !w->dead) w->fireEvent("initialized", {}, {});
 	std::vector<std::shared_ptr<gs2vm::Instance>> all;
 	all.reserve(m_instances.size());
-	for (auto& [key, entry] : m_instances) all.push_back(entry.instance);
+	for (auto& [key, entry] : m_instances)
+	{
+		if (std::get<1>(key) == ScriptObjectType::NPC && m_server->getNPC(static_cast<NPCID>(std::get<0>(key))) == nullptr)
+		{
+			entry.instance->dead = true;
+			continue;
+		}
+		all.push_back(entry.instance);
+	}
 	for (auto& inst : all)
 		if (!inst->dead) inst->tick(t);
 	for (auto& [pid, inst] : m_playerScripts)

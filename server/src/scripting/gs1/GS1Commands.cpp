@@ -2588,6 +2588,7 @@ void fn_setimgpart(GS1Visitor* visitor, const std::vector<GS1ScriptValue*>& argu
 		{
 			npc->setPropWith<NPCProp::IMAGE>(SetBy::SERVER, filename);
 			npc->setPropWith<NPCProp::IMAGEPART>(SetBy::SERVER, x, y, width, height);
+			npc->shape = {width, height};
 		}
 	}
 }
