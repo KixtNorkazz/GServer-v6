@@ -25,3 +25,5 @@ out/
 packages/
 vcpkg_installed/
 CMakeSettings.json
+
+GAERVER.md

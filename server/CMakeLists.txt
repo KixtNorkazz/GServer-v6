@@ -223,6 +223,7 @@ endif()
 
 # ----------------------------
 # Dependency: gs2parser.
+set(FETCHCONTENT_SOURCE_DIR_GS2PARSER "${PROJECT_SOURCE_DIR}/third_party/gs2parser" CACHE PATH "gs2parser source")
 FetchContent_Declare(gs2parser
 	GIT_REPOSITORY https://github.com/xtjoeytx/gs2-parser.git
 	GIT_SHALLOW    OFF
