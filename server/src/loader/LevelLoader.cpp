@@ -27,6 +27,7 @@
 #include <scripting/ScriptContainers.h>
 #include <utilities/CommonTypes.h>
 #include <utilities/Extents.h>
+#include <utilities/ImageSize.h>
 #include <utilities/Log.h>
 #include <utilities/StringUtils.h>
 
@@ -381,6 +382,11 @@ void LevelLoader::loadStaticDataNPCs(const LevelPtr& level, std::optional<MapPos
 		npc->character.localPixelY = npcData.position.y();
 		npc->image = npcData.image;
 		npc->level = level->levelName;
+
+		if (!npc->image.empty() && !npc->image.starts_with('#'))
+			if (const auto* info = server->getFileSystem().infoi(fs::FileCategory::ALL, npc->image); info != nullptr)
+				if (const auto [w, h] = utilities::imageFileSize(info->file); w > 0 && h > 0)
+					npc->shape = {w, h};
 
 		// Map position.
 		if (mapPosition.has_value())

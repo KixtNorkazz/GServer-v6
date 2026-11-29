@@ -30,6 +30,7 @@
 #include <utilities/Extents.h>
 #include <utilities/Log.h>
 #include <utilities/PropertySerializers.h>
+#include <utilities/StringUtils.h>
 #include <utilities/std/inplace_vector.h>
 
 using namespace preagonal::props;
@@ -180,7 +181,9 @@ SetResults Player::setProp(PlayerProp prop, SetBy setBy, PropertyBase* base)
 		case PlayerProp::NICKNAME:
 		{
 			auto strProp = dynamic_cast<PropertyString*>(base);
-			if (strProp == nullptr || strProp->value == account.character.nickName)
+			if (strProp == nullptr)
+				SETPROP_RETURN_IGNORE;
+			if (strProp->value == account.character.nickName && (m_guild.length() != 0 || strProp->value.find('(') == std::string::npos))
 				SETPROP_RETURN_IGNORE;
 
 			// Word filter.
@@ -446,6 +449,24 @@ SetResults Player::setProp(PlayerProp prop, SetBy setBy, PropertyBase* base)
 
 					if ((found & FILTER_ACTION_REPLACE) || (found & FILTER_ACTION_WARN))
 						result.resultFlags.set(props::SetResults::sendToSource);
+
+					const std::string& said = account.character.chatMessage;
+					if (!said.empty() && said[0] != '/')
+					{
+						const auto myLevel = getLevel();
+						const auto myPos = getGlobalPosition();
+						constexpr int64_t range = 40 * 16;
+						const std::vector<std::string> fields{"clientside", "-Chat", "chat", account.name, account.character.nickName, said};
+						const auto line = string::toCSV(fields);
+						for (auto& [pid, other] : m_server->getPlayerList())
+						{
+							if (other == nullptr || other.get() == this || !other->isClient() || myLevel == nullptr || other->getLevel() != myLevel) continue;
+							const auto pos = other->getGlobalPosition();
+							const int64_t dx = pos.x() - myPos.x(), dy = pos.y() - myPos.y();
+							if (dx * dx + dy * dy > range * range) continue;
+							other->sendPacket(CString() >> (char)PLO_TRIGGERACTION >> (short)0 >> (int)0 >> (char)0 >> (char)0 << line);
+						}
+					}
 				}
 			}
 			break;
@@ -470,6 +491,7 @@ SetResults Player::setProp(PlayerProp prop, SetBy setBy, PropertyBase* base)
 			if (coordProp == nullptr || coordProp->pixelCoordinate == account.character.localPixelX)
 				SETPROP_RETURN_IGNORE;
 
+			const bool walked = std::abs(coordProp->pixelCoordinate - account.character.localPixelX) <= 64;
 			auto movementDirection = static_cast<uint8_t>(2 + std::clamp(coordProp->pixelCoordinate - account.character.localPixelX, -1, 1));
 			account.character.localPixelX = coordProp->pixelCoordinate;
 			account.status &= (~PLSTATUS_PAUSED);
@@ -478,7 +500,8 @@ SetResults Player::setProp(PlayerProp prop, SetBy setBy, PropertyBase* base)
 			if (player != nullptr)
 			{
 				player->setLastMovementTime(m_server->getFrameStartTime());
-				player->testForTouch(result, movementDirection);
+				if (walked)
+					player->testForTouch(result, movementDirection);
 			}
 			break;
 		}
@@ -488,16 +511,16 @@ SetResults Player::setProp(PlayerProp prop, SetBy setBy, PropertyBase* base)
 			auto coordProp = dynamic_cast<PropertyTileCoordinate*>(base);
 			if (coordProp == nullptr || coordProp->pixelCoordinate == account.character.localPixelY)
 				SETPROP_RETURN_IGNORE;
-
+			const bool walked = std::abs(coordProp->pixelCoordinate - account.character.localPixelY) <= 64;
 			auto movementDirection = static_cast<uint8_t>(1 + std::clamp(coordProp->pixelCoordinate - account.character.localPixelY, -1, 1));
 			account.character.localPixelY = coordProp->pixelCoordinate;
 			account.status &= (~PLSTATUS_PAUSED);
 			result.resultPropIds.push_back(PROPID(PlayerProp::Y2));
-
 			if (player != nullptr)
 			{
 				player->setLastMovementTime(m_server->getFrameStartTime());
-				player->testForTouch(result, movementDirection);
+				if (walked)
+					player->testForTouch(result, movementDirection);
 			}
 			break;
 		}
@@ -910,12 +933,15 @@ SetResults Player::setProp(PlayerProp prop, SetBy setBy, PropertyBase* base)
 				SETPROP_RETURN_IGNORE;
 			if (level == nullptr || !level->isGmap())
 				SETPROP_RETURN_REVERT;
+			if (!level->isValidMapPosition(MapPosition{numProp->value, account.character.mapY}))
+				SETPROP_RETURN_REVERT;
 
 			if (auto subLevel = level->getSubLevelAtPosition(getMapPosition()); subLevel != nullptr)
 				leaveSubLevel(subLevel);
 
 			auto mapPosition = level->clampMapPositionToLevel({numProp->value, account.character.mapY});
 			account.character.mapX = mapPosition.x();
+			sendDynamicLevelData(level, std::nullopt);
 			break;
 		}
 
@@ -926,12 +952,15 @@ SetResults Player::setProp(PlayerProp prop, SetBy setBy, PropertyBase* base)
 				SETPROP_RETURN_IGNORE;
 			if (level == nullptr || !level->isGmap())
 				SETPROP_RETURN_REVERT;
+			if (!level->isValidMapPosition(MapPosition{account.character.mapX, numProp->value}))
+				SETPROP_RETURN_REVERT;
 
 			if (auto subLevel = level->getSubLevelAtPosition(getMapPosition()); subLevel != nullptr)
 				leaveSubLevel(subLevel);
 
 			auto mapPosition = level->clampMapPositionToLevel({account.character.mapX, numProp->value});
 			account.character.mapY = mapPosition.y();
+			sendDynamicLevelData(level, std::nullopt);
 			break;
 		}
 
@@ -1044,6 +1073,7 @@ SetResults Player::setProp(PlayerProp prop, SetBy setBy, PropertyBase* base)
 			if (pixelProp == nullptr || pixelProp->pixelCoordinate == account.character.localPixelX)
 				SETPROP_RETURN_IGNORE;
 
+			const bool walked = std::abs(pixelProp->pixelCoordinate - account.character.localPixelX) <= 64;
 			auto movementDirection = static_cast<uint8_t>(2 + std::clamp(pixelProp->pixelCoordinate - account.character.localPixelX, -1, 1));
 			account.character.localPixelX = pixelProp->pixelCoordinate;
 			account.status &= (~PLSTATUS_PAUSED);
@@ -1052,7 +1082,8 @@ SetResults Player::setProp(PlayerProp prop, SetBy setBy, PropertyBase* base)
 			if (player != nullptr)
 			{
 				player->setLastMovementTime(m_server->getFrameStartTime());
-				player->testForTouch(result, movementDirection);
+				if (walked)
+					player->testForTouch(result, movementDirection);
 			}
 			break;
 		}
@@ -1063,6 +1094,7 @@ SetResults Player::setProp(PlayerProp prop, SetBy setBy, PropertyBase* base)
 			if (pixelProp == nullptr || pixelProp->pixelCoordinate == account.character.localPixelY)
 				SETPROP_RETURN_IGNORE;
 
+			const bool walked = std::abs(pixelProp->pixelCoordinate - account.character.localPixelY) <= 64;
 			auto movementDirection = static_cast<uint8_t>(1 + std::clamp(pixelProp->pixelCoordinate - account.character.localPixelY, -1, 1));
 			account.character.localPixelY = pixelProp->pixelCoordinate;
 			account.status &= (~PLSTATUS_PAUSED);
@@ -1071,7 +1103,8 @@ SetResults Player::setProp(PlayerProp prop, SetBy setBy, PropertyBase* base)
 			if (player != nullptr)
 			{
 				player->setLastMovementTime(m_server->getFrameStartTime());
-				player->testForTouch(result, movementDirection);
+				if (walked)
+					player->testForTouch(result, movementDirection);
 			}
 			break;
 		}

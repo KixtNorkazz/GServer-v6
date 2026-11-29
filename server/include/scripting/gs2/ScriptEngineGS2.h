@@ -13,6 +13,7 @@
 #include <scripting/IScriptEngine.h>
 #include <scripting/ScriptSystem.h>
 #include <scripting/ScriptTypes.h>
+#include <scripting/gs2/GS2ServerHost.h>
 
 namespace preagonal
 {
@@ -43,10 +44,12 @@ public:
 	bool reset() override { return false; }
 
 public:
-	bool execute(ScriptEvent& event, ScriptObject source, CompiledScriptResultPtr context) override { return false; }
-	bool execute(ScriptEvent& event, std::vector<ScriptEventType>* additionalEventTypes, ScriptObject source, CompiledScriptResultPtr context) override { return false; }
-	bool executeFunction(std::string_view function, ScriptEvent& event, ScriptObject source, CompiledScriptResultPtr context) override { return false; }
-	bool executeFunction(std::string_view function, ScriptEvent& event, std::vector<ScriptEventType>* additionalEventTypes, ScriptObject source, CompiledScriptResultPtr context) override { return false; }
+	bool execute(ScriptEvent& event, ScriptObject source, CompiledScriptResultPtr context) override;
+	bool execute(ScriptEvent& event, std::vector<ScriptEventType>* additionalEventTypes, ScriptObject source, CompiledScriptResultPtr context) override;
+	bool executeFunction(std::string_view function, ScriptEvent& event, ScriptObject source, CompiledScriptResultPtr context) override;
+	bool executeFunction(std::string_view function, ScriptEvent& event, std::vector<ScriptEventType>* additionalEventTypes, ScriptObject source, CompiledScriptResultPtr context) override;
+	void update() override;
+	void beforeSave() override;
 
 public:
 	std::optional<double> processMathExpression(std::string_view expression, ScriptObject source) override { return std::nullopt; }
@@ -59,6 +62,8 @@ protected:
 	static void reportScriptException(const std::string& error_message);
 
 	GS2ScriptManager m_scriptManager;
+	std::unique_ptr<class GS2ServerHost> m_host;
+	GS2ServerHost& host();
 };
 
 ///////////////////////////////////////////////////////////////////////////////

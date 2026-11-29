@@ -1,3 +1,4 @@
+#include <cctype>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -52,6 +53,13 @@
 #include <utilities/StringUtils.h>
 #include <utilities/manager/GuildManager.h>
 #include <utilities/manager/ITranslationManager.h>
+
+static std::string plCommaless(std::string_view s)
+{
+	std::string out;
+	for (const char c : s) { if (c == ',') out += "&#44;"; else out += c; }
+	return out;
+}
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace preagonal
@@ -576,6 +584,14 @@ std::pair<bool, bool> Player::sendFile(const std::filesystem::path& file, const 
 
 	// Get the file mod time.
 	time_t fileModTime = 0;
+
+	if (!isRC())
+	{
+		auto ext = fs::getANSIFileName(file.extension());
+		for (auto& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		if (ext == ".nw" || ext == ".graal")
+			return {sendFailure(""), false};
+	}
 
 	// Find the file.
 	if (isRC() && std::filesystem::exists(file))
@@ -1217,6 +1233,38 @@ void Player::sendPrivateMessage(const PlayerID from, const std::string_view mess
 		finalMessage = "\"\"," + finalMessage;
 
 	sendPacket(CString() >> (char)PLO_PRIVATEMESSAGE >> (short)from << finalMessage);
+
+	const std::string pmText = string::replace(string::replace(message, "\r", ""), "\n", "#b");
+	if (isClient())
+	{
+		const auto sender = m_server->getPlayer(from, PLTYPE_ANYPLAYER | PLTYPE_NPCSERVER);
+		if (sender != nullptr && sender->isNPCServer())
+		{
+			std::vector<std::string> fields{"clientside", "-Playerlist_v6", "pm", sender->account.name, sender->account.character.nickName.empty() ? "NPC-Server"s : plCommaless(sender->account.character.nickName), "npc", pmText.starts_with("#bMass message:#b") ? "mass" : "pm"};
+			std::string text{pmText};
+			if (text.starts_with("#bMass message:#b")) text.erase(0, 17);
+			for (size_t f = 0, comma = 0; comma != std::string::npos; f = comma + 1)
+			{
+				comma = text.find(',', f);
+				fields.push_back(text.substr(f, comma == std::string::npos ? std::string::npos : comma - f));
+			}
+			sendPacket(CString() >> (char)PLO_TRIGGERACTION >> (short)0 >> (int)0 >> (char)0 >> (char)0 << string::toCSV(fields));
+		}
+		else if (sender != nullptr && !sender->isNC() && !sender->account.name.starts_with('('))
+		{
+			std::string text{pmText};
+			std::string msgKind = "pm";
+			for (const std::string_view prefix : {"#bPrivate message:#b"sv, "#bMass message:#b"sv})
+				if (text.starts_with(prefix)) { if (prefix.find("Mass") != std::string_view::npos) msgKind = "mass"; text.erase(0, prefix.size()); break; }
+			std::vector<std::string> fields{"clientside", "-Playerlist_v6", "pm", sender->account.name, plCommaless(sender->account.character.nickName), sender->isRC() ? "rc" : "player", msgKind};
+			for (size_t from = 0, comma = 0; comma != std::string::npos; from = comma + 1)
+			{
+				comma = text.find(',', from);
+				fields.push_back(text.substr(from, comma == std::string::npos ? std::string::npos : comma - from));
+			}
+			sendPacket(CString() >> (char)PLO_TRIGGERACTION >> (short)0 >> (int)0 >> (char)0 >> (char)0 << string::toCSV(fields));
+		}
+	}
 }
 
 ///////////////////////////////////////////////////////////////////////////////

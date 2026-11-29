@@ -651,7 +651,7 @@ Level::~Level()
 	m_items.clear();
 
 	// Delete sub level data.
-	for (const auto& subLevel : m_levelParts)
+	for (const auto& subLevel : m_levelParts | removeNulls)
 	{
 		subLevel->boardChanges.clear();
 		subLevel->instancedTileUpdates.reset();
@@ -717,9 +717,14 @@ void Level::doTimedEvents()
 
 	// Run horse events.
 	for (auto& horse : m_horses) horse.timeout.update(now);
-	std::erase_if(m_horses, [](const LevelHorse& horse)
+	std::erase_if(m_horses, [this](const LevelHorse& horse)
 	{
-		return !horse.timeout.isRunning();
+		if (horse.timeout.isRunning())
+			return false;
+		const auto localPosition = toLocalPixelPosition(horse.position);
+		const CString packet = CString() >> (char)PLO_HORSEDEL >> (char)(localPosition.x() / 8) >> (char)(localPosition.y() / 8);
+		m_server->sendPacketToOneLevelPart(packet, this->shared_from_this(), toMapPosition(horse.position));
+		return true;
 	});
 
 	// Run baddy events.
@@ -734,7 +739,7 @@ void Level::doTimedEvents()
 	{
 		m_sleepTimeout1m.runOnceFor(1min);
 		const auto nowInSeconds = m_server->getFrameStartTime();
-		for (const auto& subLevel : m_levelParts)
+		for (const auto& subLevel : m_levelParts | removeNulls)
 		{
 			// If we are sleeping, skip it.
 			// If we have no recorded last used value, this sublevel will never get put to sleep.
@@ -1454,19 +1459,22 @@ void Level::sendNPCsToPlayer(const std::shared_ptr<Player>& player, std::optiona
 		if (!npc) continue;
 
 		// Check if we should actually send this NPC.
+		auto npcTime = time;
 		if (playerClient != nullptr)
 		{
-			const auto npcSubLevel = getSubLevelAtPosition(npc->getGlobalPosition());
-			if (npcSubLevel != nullptr)
-			{
-				// If the last entered time for this sub level is greater than the given time, use the last entered time.
-				if (const auto lastEntered = playerClient->getLevelLastEnteredTime(npcSubLevel.get(), player->account.groupName); lastEntered.has_value() && lastEntered.value() > time.value())
-					time = lastEntered.value();
-			}
+			if (const auto npcSubLevel = getSubLevelAtPosition(npc->getGlobalPosition()); npcSubLevel != nullptr)
+				npcTime = playerClient->getLevelLastEnteredTime(npcSubLevel.get(), player->account.groupName);
 		}
 
 		// If this NPC belongs on a different level, tell the client to change the active level.
-		if (auto npcLevel = npc->getLevel(); currentLevel != npcLevel.get())
+		auto npcLevel = npc->getLevel();
+		if (!npcLevel)
+		{
+			static int warned = 0;
+			if (warned++ < 20) printf("[Level] sendNPCsToPlayer: NPC %u has no level, not sent (player entering %s)\n", static_cast<unsigned int>(npc->id), levelName.c_str());
+			continue;
+		}
+		if (currentLevel != npcLevel.get())
 		{
 			player->sendPacket(CString() >> (char)PLO_SETACTIVELEVEL << npcLevel->levelName);
 			currentLevel = npcLevel.get();
@@ -1476,7 +1484,7 @@ void Level::sendNPCsToPlayer(const std::shared_ptr<Player>& player, std::optiona
 		else if (npc->isSparringZone() && toMapPosition(npc->getGlobalPosition()) != toMapPosition(player->getGlobalPosition()))
 			continue;
 
-		sendNPCToPlayer(npc, player, time);
+		sendNPCToPlayer(npc, player, npcTime);
 	}
 }
 
@@ -1883,11 +1891,12 @@ void Level::updateBoard2(const WholeTileRectangleArea& area) noexcept
 	const bool levelsAutoSave = m_server->cached.saveTileChangesToLevelFile.getValue();
 	if (levelsAutoSave)
 	{
-		const auto mapPosition = toMapPosition(area.position);
-		if (const auto staticData = getStaticLevelDataAtPosition(mapPosition); staticData != nullptr)
+		saveBoardChangeFromScriptTiles(area);
+		for (const auto& part : getSubLevelsInRectangle(area))
 		{
-			saveBoardChangeFromScriptTiles(area);
-			saveLevel(mapPosition, staticData->levelName);
+			const auto mapPosition = part->mapPosition.value_or(toMapPosition(area.position));
+			if (const auto staticData = part->staticData.lock(); staticData != nullptr)
+				saveLevel(mapPosition, staticData->levelName);
 		}
 	}
 }
@@ -2566,6 +2575,9 @@ std::optional<const LevelLink*> Level::getLink(const std::string_view levelPart,
 
 std::optional<const LevelLink*> Level::getLink(const TilePosition& position, const bool excludeOverworld) const noexcept
 {
+	if (!isGmap() && (position.x() < 0.0f || position.y() < 0.0f || position.x() >= 64.0f || position.y() >= 64.0f))
+		return std::nullopt;
+
 	const auto part = getSubLevelAtPosition(position);
 	if (part == nullptr)
 		return std::nullopt;
@@ -3114,7 +3126,7 @@ tileset::TileType Level::getTileTypeAt(const WholeTilePosition& tilePosition) co
 	using namespace tileset;
 
 	const auto tileDimensions = sizeInTiles();
-	if (tilePosition.x() >= tileDimensions.width() || tilePosition.y() >= tileDimensions.height())
+	if (tilePosition.x() < 0 || tilePosition.y() < 0 || tilePosition.x() >= tileDimensions.width() || tilePosition.y() >= tileDimensions.height())
 		return TileType::BLOCKING;
 
 	const auto mapPosition = toMapPosition(tilePosition);
@@ -3123,7 +3135,9 @@ tileset::TileType Level::getTileTypeAt(const WholeTilePosition& tilePosition) co
 		return TileType::BLOCKING;
 
 	const auto localPosition = toLocalWholeTilePosition(tilePosition);
-	const auto tile = tiles.value()->at(static_cast<size_t>(localPosition.y()) * 64 + localPosition.x());
+	if (localPosition.x() < 0 || localPosition.y() < 0 || localPosition.x() >= 64 || localPosition.y() >= 64)
+		return TileType::BLOCKING;
+	const auto tile = (*tiles.value())[static_cast<size_t>(localPosition.y()) * 64 + localPosition.x()];
 
 	const auto tileset = m_server->getTilesetTypeForLevel(shared_from_this());
 	return Server::getTileTypeForTile(tileset, tile);
@@ -3159,6 +3173,24 @@ std::optional<uint16_t> Level::getMapTileAtPosition(const TilePosition& position
 		return std::nullopt;
 
 	return layer.value()->at(static_cast<size_t>(localTilePos.y()) * 64 + localTilePos.x());
+}
+
+std::optional<uint16_t> Level::getScriptTileAtPosition(const TilePosition& position, const size_t layer) const noexcept
+{
+	const auto subLevel = getSubLevelAtPosition(position);
+	if (subLevel == nullptr)
+		return std::nullopt;
+
+	const auto localTilePos = toLocalWholeTilePosition(position);
+	const auto index = static_cast<size_t>(localTilePos.y()) * 64 + localTilePos.x();
+	if (layer == 0 && subLevel->scriptUpdatedTiles.has_value())
+		if (const auto edited = subLevel->scriptUpdatedTiles.value().getLayer(0); edited.has_value() && edited.value() != nullptr)
+			return edited.value()->at(index);
+
+	const auto tiles = subLevel->getTiles(layer);
+	if (!tiles.has_value() || tiles.value() == nullptr)
+		return std::nullopt;
+	return tiles.value()->at(index);
 }
 
 uint16_t* Level::getMapTileForEditing(const TilePosition& position) const noexcept

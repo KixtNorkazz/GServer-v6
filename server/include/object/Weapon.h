@@ -44,7 +44,7 @@ public:
 	Weapon& updateWeapon(std::string_view newImage, std::string_view newScript);
 
 public:
-	void registerWeaponWithPlayer(const std::shared_ptr<Player>& player) const;
+	void registerWeaponWithPlayer(const std::shared_ptr<Player>& player, int part = 0) const;
 	void sendByteCodeToPlayer(const std::shared_ptr<Player>& player) const;
 
 public:
@@ -67,6 +67,7 @@ public:
 	const std::string name;
 	std::string image;
 	clock::time_point modTime;
+	clock::time_point loadedFileTime{};
 	ScriptContainer scripting;
 
 protected:

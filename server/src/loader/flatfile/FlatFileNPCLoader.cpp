@@ -71,6 +71,7 @@ NPCPtr FlatFileNPCLoader::loadNPC(const std::filesystem::path& filePath) noexcep
 
 	// Search for the ID of the NPC from the file data.
 	NPCID id = 0;
+	bool newId = false;
 	if (const auto sectionId = file->readConfigLine("ID", " "sv); sectionId.has_value())
 	{
 		id = string::toNumber<NPCID>(sectionId.value());
@@ -83,6 +84,7 @@ NPCPtr FlatFileNPCLoader::loadNPC(const std::filesystem::path& filePath) noexcep
 		else if (server->m_npcIdGenerator.isIdUsed(id))
 		{
 			id = 0;
+			newId = true;
 			log::printLine(log::server, "** NPC [{}] ID is already in use, getting next available.", name);
 		}
 		else
@@ -102,6 +104,8 @@ NPCPtr FlatFileNPCLoader::loadNPC(const std::filesystem::path& filePath) noexcep
 
 	// Load the NPC.
 	loadNPC(*file, npc, server->getServerStartTime());
+	if (newId)
+		npc->lastUpdateTime = server->getServerStartTime();
 
 	// Save the loaded warp restriction.
 	// Adding the NPC to the server will change this.
@@ -139,6 +143,7 @@ void FlatFileNPCLoader::loadNPC(fs::File& file, NPCPtr& npc, const clock::time_p
 
 	// Set some default values.
 	bool isMale = true;
+	bool hasCharacterLook = false;
 	npc->visFlags = PROPID(NPCVisFlags::VISIBLE) | PROPID(NPCVisFlags::CREATED);
 
 	// Record if we saw a map X/Y entry.
@@ -376,6 +381,7 @@ void FlatFileNPCLoader::loadNPC(fs::File& file, NPCPtr& npc, const clock::time_p
 		}
 		else if (command == "HEAD")
 		{
+			hasCharacterLook = true;
 			if (npc->character.headImage != lineView)
 			{
 				npc->character.headImage = lineView;
@@ -384,6 +390,7 @@ void FlatFileNPCLoader::loadNPC(fs::File& file, NPCPtr& npc, const clock::time_p
 		}
 		else if (command == "BODY")
 		{
+			hasCharacterLook = true;
 			if (npc->character.bodyImage != lineView)
 			{
 				npc->character.bodyImage = lineView;
@@ -434,7 +441,7 @@ void FlatFileNPCLoader::loadNPC(fs::File& file, NPCPtr& npc, const clock::time_p
 		{
 			const auto spritedir = toByte(lineView);
 			const uint8_t sprite = spritedir >> 2;
-			const uint8_t dir = sprite & 0b11;
+			const uint8_t dir = spritedir & 0b11;
 			if (npc->character.sprite != sprite || npc->character.direction != dir)
 			{
 				npc->character.sprite = sprite;
@@ -583,9 +590,9 @@ void FlatFileNPCLoader::loadNPC(fs::File& file, NPCPtr& npc, const clock::time_p
 		}
 		else if (command.substr(0, 4) == "ATTR")
 		{
-			auto attrIdStr = command.substr(5);
+			auto attrIdStr = command.substr(4);
 			int attrId = string::toNumber<uint8_t>(attrIdStr);
-			if (attrId > 0 && attrId < 30)
+			if (attrId > 0 && attrId <= 30)
 			{
 				const int idx = attrId - 1;
 				if (npc->character.ganiAttributes[idx] != lineView)
@@ -615,6 +622,12 @@ void FlatFileNPCLoader::loadNPC(fs::File& file, NPCPtr& npc, const clock::time_p
 		}
 	}
 	file.close();
+
+	if (npc->image.empty() && hasCharacterLook)
+	{
+		npc->image = "#c#";
+		npc->modTime[PROPID(NPCProp::IMAGE)] = updateTime;
+	}
 
 	// If the NPC is a character, always send the colors.
 	if (npc->isCharacter())

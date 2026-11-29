@@ -53,6 +53,7 @@ public:
 
 public:
 	[[a::inline]] [[nodiscard]] std::string_view getClientSideScript() const noexcept;
+	[[nodiscard]] const CompiledScriptResultPtr& getServerCompiledScript() const noexcept { return m_server_compiled; }
 	[[nodiscard]] const ScriptByteCode& getClientSideByteCode() const noexcept;
 	void calculateClientByteCodeChecksums(std::string& outDesKeyPacket, uint32_t& outPlainChecksum, uint32_t& outEncryptedChecksum) const noexcept;
 
@@ -65,6 +66,7 @@ public:
 
 public:
 	[[nodiscard]] std::generator<decltype(ScriptExecutionContext::joinedClasses)::const_reference> getServerJoinedClasses() const noexcept;
+	[[nodiscard]] std::vector<std::string> getClientJoinedClassNames() const;
 
 public:
 	void executeEvents(ScriptContainer& container, const ScriptObject& source) const;
@@ -203,6 +205,10 @@ inline Script& Script::setServerCompiledScript(CompiledScriptResultPtr script) n
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+
+bool scriptLooksLikeGs2(std::string_view src) noexcept;
+std::string gs1ClientTranslation(std::string_view original);
+
 } // end namespace preagonal
 
 #endif // SCRIPT_H

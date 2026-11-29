@@ -117,6 +117,9 @@ public:
 	std::weak_ptr<IScriptEngine> gs1;
 	std::weak_ptr<IScriptEngine> gs2;
 
+public:
+	std::shared_ptr<Player> getDeletedPlayer(PlayerID id) const;
+
 private:
 	void run(TimeoutGenerator::time_delta delta);
 	void processControlNPCs() const;

@@ -115,6 +115,13 @@ HandlePacketResult PlayerClient::msgPLI_BOARDMODIFY(CString& pPacket)
 	const uint8_t dim[2] = {pPacket.readGUChar(), pPacket.readGUChar()};
 	CString tiles = pPacket.readString("");
 
+	if (!((dim[0] <= 2 && dim[1] <= 2) || (dim[0] == 4 && dim[1] == 4)) || dim[0] == 0 || dim[1] == 0 ||
+		static_cast<size_t>(tiles.length()) != static_cast<size_t>(dim[0]) * dim[1] * 2)
+	{
+		log::printLine(log::server, "** [BoardModify] '{}': refused a {}x{} change at {},{}", account.name, dim[0], dim[1], loc[0], loc[1]);
+		return HandlePacketResult::Handled;
+	}
+
 	const auto level = getLevel();
 	if (level == nullptr)
 		return HandlePacketResult::Handled;
@@ -577,6 +584,7 @@ HandlePacketResult PlayerClient::msgPLI_BADDYADD(CString& pPacket)
 HandlePacketResult PlayerClient::msgPLI_FLAGSET(CString& pPacket)
 {
 	CString flagPacket = pPacket.readString("");
+	if (std::getenv("GS2_DEBUG") != nullptr) log::printLine(log::script, "GS2 debug: flagset from {}: [{}]", account.name, flagPacket.text());
 	CString flagName, flagValue;
 
 	if (flagPacket.find("=") == -1)
@@ -679,6 +687,7 @@ HandlePacketResult PlayerClient::msgPLI_FLAGSET(CString& pPacket)
 HandlePacketResult PlayerClient::msgPLI_FLAGDEL(CString& pPacket)
 {
 	const CString flagPacket = pPacket.readString("");
+	if (std::getenv("GS2_DEBUG") != nullptr) log::printLine(log::script, "GS2 debug: flagdel from {}: [{}]", account.name, flagPacket.text());
 
 	std::string_view flagName;
 	bool hasValue = false;
@@ -710,20 +719,9 @@ HandlePacketResult PlayerClient::msgPLI_FLAGDEL(CString& pPacket)
 		}
 	}
 
-	// Try to remove the flag.
+	(void)hasValue;
 	if (const auto flag = account.variables.get(flagName).lock(); flag != nullptr)
-	{
-		if (flag->value.has<std::string>())
-		{
-			if (hasValue)
-				account.variables.remove(flagName);
-		}
-		else if (flag->value.has<bool>())
-		{
-			if (!hasValue)
-				account.variables.remove(flagName);
-		}
-	}
+		account.variables.remove(flagName);
 	return HandlePacketResult::Handled;
 }
 
@@ -805,6 +803,7 @@ HandlePacketResult PlayerClient::msgPLI_WANTFILE(CString& pPacket)
 		file << ".gif";
 
 	//printf("WANTFILE: %s\n", file.text());
+	if (std::getenv("GS2_DEBUG") != nullptr) log::printLine(log::script, "GS2 debug: {} wants file {}", account.name, file.toString());
 
 	// Send file.
 	sendFile(std::filesystem::path{file.toString()});
@@ -1067,6 +1066,7 @@ HandlePacketResult PlayerClient::msgPLI_TRIGGERACTION(CString& pPacket)
 
 	// Tokenize the actions.
 	auto actionData = pPacket.readString("").toString();
+	if (std::getenv("GS2_DEBUG") != nullptr) log::printLine(log::script, "GS2 debug: raw trigger from {}: {}", account.name, actionData.substr(0, 600));
 	auto actions = string::fromCSV(actionData);
 	if (actions.empty())
 		return HandlePacketResult::Handled;
@@ -1302,6 +1302,18 @@ HandlePacketResult PlayerClient::msgPLI_TRIGGERACTION(CString& pPacket)
 		}
 	}
 
+	if (actualActionName == "serverside" && (loc[0] != 0 || loc[1] != 0) && m_server->hasNPCServer()
+		&& (actions.size() < 2 || m_server->getWeapon(actions[1]) == nullptr))
+	{
+		if (auto level = getLevel(); level != nullptr)
+		{
+			if (std::getenv("GS2_DEBUG") != nullptr)
+				log::printLine(log::script, "GS2 debug: serverside trigger from {} at {},{} to the NPCs there", account.name, loc[0], loc[1]);
+			m_server->getNPCServer()->addEventToLevelNPCsAtPosition(ScriptEventType::TRIGGERACTION, source::FromPlayer(m_id), level, pixelLoc, actions);
+		}
+		return HandlePacketResult::Handled;
+	}
+
 	bool handled = m_server->getTriggerDispatcher().execute(actualActionName, this, actions);
 	if (!handled)
 	{
@@ -1530,21 +1542,10 @@ HandlePacketResult PlayerClient::msgPLI_UPDATEGANI(CString& pPacket)
 	const std::string gani = pPacket.readString("").toString();
 	const std::string ganiFile = string::toLower(gani) + ".gani";
 
-	// If the gani is in the defaults, just tell the client to load it.
-	if (std::ranges::contains(DefaultGanis, ganiFile))
-	{
-		sendPacket(CString() >> (char)PLO_LOADGANI >> (char)gani.length() << gani);
-		return HandlePacketResult::Handled;
-	}
-
 	// Try to find the animation in memory or on disk.
 	const auto findAni = m_server->getAnimationManager().findOrAddResource(ganiFile);
 	if (!findAni)
-	{
-		// Server doesn't have the gani so just tell the client to load what it has.
-		sendPacket(CString() >> (char)PLO_LOADGANI >> (char)gani.length() << gani);
 		return HandlePacketResult::Handled;
-	}
 
 	// Compare the bytecode checksum from the client with the one for the current script.
 	// If it doesn't match send the updated bytecode.
@@ -1559,10 +1560,30 @@ HandlePacketResult PlayerClient::msgPLI_UPDATEGANI(CString& pPacket)
 HandlePacketResult PlayerClient::msgPLI_UPDATEWEAPON(CString& pPacket)
 {
 	const CString weaponName = pPacket.readString("");
+	if (std::getenv("GS2_DEBUG") != nullptr) log::printLine(log::script, "GS2 debug: {} asks for weapon {}", account.name, weaponName.toString());
 
 	if (const auto weaponObj = m_server->getWeapon(weaponName.toString()); weaponObj != nullptr)
 		weaponObj->sendByteCodeToPlayer(shared_from_this());
 
+	return HandlePacketResult::Handled;
+}
+
+HandlePacketResult PlayerClient::msgPLI_UPLOADFILE(CString& pPacket)
+{
+	const std::string rawName = pPacket.readChars(pPacket.readGUChar()).toString();
+	CString fileData = pPacket.subString(pPacket.readPos());
+	if (!fileData.isEmpty() && fileData[fileData.length() - 1] == '\n') fileData.removeI(fileData.length() - 1);
+	std::string name = std::filesystem::path(fs::fromANSIFileName(rawName)).filename().string();
+	if (name.empty() || name.front() == '.' || name.find_first_of("/\\:") != std::string::npos || fileData.isEmpty() || fileData.length() > 2 * 1024 * 1024)
+	{
+		log::printLine(log::server, "[Upload] {} sent an upload that was not stored ({} bytes, name '{}')", account.name, fileData.length(), rawName);
+		return HandlePacketResult::Handled;
+	}
+	std::error_code ec;
+	const auto dir = std::filesystem::current_path(ec) / "world" / "uploads" / account.name;
+	std::filesystem::create_directories(dir, ec);
+	(void)fileData.save((dir / name).string());
+	log::printLine(log::server, "[Upload] {} uploaded {} ({} bytes) to world/uploads/{}/", account.name, name, fileData.length(), account.name);
 	return HandlePacketResult::Handled;
 }
 
@@ -1576,6 +1597,11 @@ HandlePacketResult PlayerClient::msgPLI_UPDATECLASS(CString& pPacket)
 		return HandlePacketResult::Handled;
 
 	const auto npcServer = m_server->getNPCServer();
+	if (std::getenv("GS2_DEBUG") != nullptr)
+	{
+		const auto co = npcServer->getClass(className);
+		log::printLine(log::script, "GS2 debug: {} asks for class {} ({})", account.name, className, co == nullptr ? "unknown" : co->hasChecksum(checkSum) ? "cached" : "sent");
+	}
 	if (const auto classObject = npcServer->getClass(className); classObject != nullptr)
 	{
 		if (classObject->hasChecksum(checkSum))

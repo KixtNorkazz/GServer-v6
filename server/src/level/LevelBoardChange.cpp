@@ -58,7 +58,15 @@ void LevelBoardChange::sendToPlayersOnLevel() const
 		else
 		{
 			DEBUGPRINT("[BOARD] Sending board restore for {} [{},{}].", level->levelName, m_mapPosition.value().x(), m_mapPosition.value().y());
-			m_server->sendPacketToOneLevelPart(CString() >> (char)PLO_BOARDMODIFY2 << getPropsForMapClassic(), level->convertToMapPosition(m_mapPosition.value(), area.position), level, {});
+			const auto partPosition = level->convertToMapPosition(m_mapPosition.value(), area.position);
+			m_server->sendPacketToOneLevelPart(CString() >> (char)PLO_BOARDMODIFY2 << getPropsForMapClassic(), partPosition, level, {});
+
+			const auto partMap = toMapPosition(partPosition);
+			const CString packet = CString() >> (char)PLO_BOARDMODIFY2 << getPropsForMapClassic();
+			for (const auto id : level->getPlayers())
+				if (const auto player = m_server->getPlayer(id); player && player->isClient() && player->getVersion() >= CLVER_4_0211
+					&& toMapPosition(player->getGlobalPosition()) != partMap)
+					player->sendPacket(packet);
 
 			/*
 			// Classic mode clients don't support board updates in adjacent levels, but still need the map position.

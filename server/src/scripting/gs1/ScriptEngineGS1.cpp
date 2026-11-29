@@ -5,6 +5,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <regex>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -174,8 +175,28 @@ GS1ScriptWrapper::GS1ScriptWrapper(const std::string_view who, const std::string
 	errorListenerParser = std::make_shared<GS1ErrorListener>("parsing", who);
 
 	// Load the script (lenient UTF-8 parsing).
+	std::string source{script};
+	if (source.find("elseif") != std::string::npos)
+		source = std::regex_replace(source, std::regex{R"(\belseif\b)"}, "else if");
+	if (source.find("#P(") != std::string::npos)
+		source = std::regex_replace(source, std::regex{R"(#P\(([0-9])\))"}, "#P$1");
+	if (source.find("#ATTR") != std::string::npos)
+		source = std::regex_replace(source, std::regex{R"(#ATTR([1-9]|[12][0-9]|30)\b)"}, "#P$1");
+	if (source.find("(\"") != std::string::npos)
+		source = std::regex_replace(source, std::regex{R"re((^|[;{}\s])(setimgpart)\s*\(\s*"([^"#,;()\n]*)"\s*((?:\s*,\s*-?[0-9.]+)+)\)\s*;)re", std::regex::icase}, "$1$2 $3$4;");
+	if (source.find("()") != std::string::npos)
+		source = std::regex_replace(source, std::regex{R"(\b(dontblock|blockagain|drawunderplayer|drawoverplayer|drawaslight|show|hide|showcharacter|canwarp|canwarp2|noplayeronwall|dontblocklocal|blockagainlocal|hidelocal|showlocal)\s*\(\s*\))"}, "$1");
+	{
+		size_t opens = 0, closes = 0;
+		for (size_t i = source.find("/*"); i != std::string::npos; i = source.find("/*", i + 2)) ++opens;
+		for (size_t i = source.find("*/"); i != std::string::npos; i = source.find("*/", i + 2)) ++closes;
+		if (opens > closes)
+			source += "\n*/";
+	}
+	source = std::regex_replace(source, std::regex{R"(if\s*\([^()]*\)\s*$)"}, "");
+
 	input = std::make_shared<antlr4::ANTLRInputStream>();
-	input->load(script.data(), script.length(), true);
+	input->load(source.data(), source.length(), true);
 
 	// Create the lexer.
 	// We don't need to keep this around.
@@ -387,7 +408,7 @@ bool ScriptEngineGS1::execute(ScriptEvent& event, std::vector<ScriptEventType>* 
 	if (!hasCreated && !hasInitialized && (event.type != ScriptEventType::TIMEOUT || !wrapper->visitor->hasSleepStack()))
 	{
 		const auto& eventName = determineEventName(event);
-		bool hasEvent = wrapper->parser->identifiers.contains(eventName);
+		bool hasEvent = wrapper->parser->identifiers.contains(eventName) || wrapper->parser->identifiers.contains(string::toLower(eventName));
 		size_t idx = 0;
 		while (hasEvent == false && additionalEventTypes != nullptr && idx < additionalEventTypes->size())
 		{

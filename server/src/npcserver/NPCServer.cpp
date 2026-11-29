@@ -212,6 +212,9 @@ void NPCServer::run(const TimeoutGenerator::time_delta delta)
 		npc->executeEvents(npc->scripting.events, source::FromNPC(id));
 	}
 
+	if (const auto gs2 = scripting.getScriptEngine(gs2::ScriptEngineGS2::EngineName); gs2 != nullptr)
+		gs2->update();
+
 	// Send all changed NPC props.
 	// Send all queued movements.
 	if (!m_playerList.empty())
@@ -313,6 +316,9 @@ void NPCServer::saveNPCs()
 		return;
 	}
 
+	if (const auto gs2 = scripting.getScriptEngine(gs2::ScriptEngineGS2::EngineName); gs2 != nullptr)
+		gs2->beforeSave();
+
 	bool printed = false;
 	for (const auto& npcPtr : m_globalNPCList | std::views::values)
 	{
@@ -350,6 +356,13 @@ void NPCServer::playerLogout(const std::shared_ptr<Player>& player)
 {
 	m_deletedPlayers.insert(player);
 	addEventToControlNPC(ScriptEventType::PLAYERLOGOUT, source::FromPlayer(player->getId()));
+}
+
+std::shared_ptr<Player> NPCServer::getDeletedPlayer(const PlayerID id) const
+{
+	for (const auto& player : m_deletedPlayers)
+		if (player && player->getId() == id) return player;
+	return nullptr;
 }
 
 void NPCServer::processDeletedPlayers()

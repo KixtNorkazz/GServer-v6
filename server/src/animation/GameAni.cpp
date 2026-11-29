@@ -154,7 +154,18 @@ GameAni::GameAni(const std::string_view gani)
 GameAni& GameAni::setScript(const std::string_view script)
 {
 	if (const auto server = BabyDI::Get<Server>(); server && server->hasNPCServer())
-		m_client_script = server->getNPCServer()->scripting.getCompiledClientScript(name, script);
+	{
+		if (scriptLooksLikeGs2(script))
+			m_client_script = server->getNPCServer()->scripting.getCompiledClientScript(name, script);
+		else if (const auto translated = gs1ClientTranslation(script); !translated.empty())
+			m_client_script = server->getNPCServer()->scripting.getCompiledClientScript(name, translated);
+		else
+			m_client_script.reset();
+
+		m_script.setClientCompiledScript(m_client_script);
+		std::string desKey;
+		m_script.calculateClientByteCodeChecksums(desKey, m_plainChecksum, m_encryptedChecksum);
+	}
 	return *this;
 }
 

@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -88,6 +89,7 @@ std::shared_ptr<Weapon> Weapon::loadWeapon(const std::filesystem::path& fileName
 
 	// Set the mod time to the file mod time.
 	weapon->modTime = fs::getFileModTime(file->filePath());
+	weapon->loadedFileTime = weapon->modTime;
 
 	// Check if we need to rename the file.
 	const auto expectedFileName = fs::getHTMLEscapedFileName(std::format("weapon{}.txt", weapon->name)).string();
@@ -162,10 +164,11 @@ Weapon& Weapon::updateWeapon(const std::string_view newImage, const std::string_
 
 //----------------------------
 
-void Weapon::registerWeaponWithPlayer(const std::shared_ptr<Player>& player) const
+void Weapon::registerWeaponWithPlayer(const std::shared_ptr<Player>& player, int part) const
 {
 	if (isDefault())
 	{
+		if (part == 2) return;
 		player->sendPacket(CString() >> (char)PLO_DEFAULTWEAPON >> (char)m_weaponDefault);
 		return;
 	}
@@ -187,10 +190,13 @@ void Weapon::registerWeaponWithPlayer(const std::shared_ptr<Player>& player) con
 			weaponPacket >> (char)NPCProp::CLASS >> (short)classes.length() << classes;
 
 		// Send the weapon.
-		player->sendPacket(weaponPacket);
+		if (part != 2) player->sendPacket(weaponPacket);
+		if (part == 1) return;
 
 		// Tell the client the load the script.
-		if (!m_headerWithCRC.empty())
+		if (std::getenv("GS2_BYTECODE_AT_LOGIN") != nullptr && player->getVersion() >= CLVER_5_07)
+			sendByteCodeToPlayer(player);
+		else if (!m_headerWithCRC.empty())
 		{
 			if (player->getVersion() >= CLVER_5_07)
 				player->sendPacket(CString() >> (char)PLO_LOADSCRIPT << m_headerWithCRC);
@@ -337,6 +343,16 @@ void Weapon::generateScriptHeader()
 {
 	if (const auto& bytecode = m_script.getClientSideByteCode(); bytecode.empty())
 		return;
+
+	if (m_server->hasNPCServer())
+	{
+		for (const auto& className : m_script.getClientJoinedClassNames())
+			if (m_server->getNPCServer()->getClass(className) != nullptr)
+				joinClass(className);
+		for (const auto& [className, classPtr] : m_script.getServerJoinedClasses())
+			if (const auto cls = m_server->getNPCServer()->getClass(className); cls != nullptr && !string::trim(cls->getScript().getClientSideSource()).empty())
+				joinClass(className);
+	}
 
 	std::string desKey;
 	m_script.calculateClientByteCodeChecksums(desKey, m_plainChecksum, m_encryptedChecksum);

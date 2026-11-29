@@ -173,6 +173,7 @@ public:
 	[[a::inline]] PixelDimension sizeInPixels() const noexcept;
 	[[a::inline]] PixelRectangleArea getBoundingBox() const noexcept;
 	std::optional<uint16_t> getMapTileAtPosition(const TilePosition& position) const noexcept;
+	std::optional<uint16_t> getScriptTileAtPosition(const TilePosition& position, size_t layer = 0) const noexcept;
 	uint16_t* getMapTileForEditing(const TilePosition& position) const noexcept;
 	[[a::inline]] std::string_view getLevelNameAtPosition(const PixelPosition& position) const noexcept;
 	[[a::inline]] std::string_view getLevelNameAtPosition(const MapPosition& position) const noexcept;
@@ -186,6 +187,7 @@ public:
 	[[a::inline]] SubLevelPtr getSubLevelAtPosition(const PixelPosition& position) const noexcept;
 	[[a::inline]] SubLevelPtr getSubLevelAtPosition(const TilePosition& position) const noexcept;
 	[[a::inline]] SubLevelPtr getSubLevelAtPosition(const MapPosition& position) const noexcept;
+	[[a::inline]] bool isValidMapPosition(const MapPosition& position) const noexcept;
 	[[a::inline]] StaticLevelDataPtr getStaticLevelDataByName(std::string_view levelPart) const noexcept;
 	[[a::inline]] StaticLevelDataPtr getStaticLevelDataAtPosition(const MapPosition& mapPosition) const noexcept;
 	[[a::inline]] std::pair<SubLevelPtr, StaticLevelDataPtr> getSubLevelAndStaticDataAtPosition(const MapPosition& position) const noexcept;
@@ -613,6 +615,13 @@ inline SubLevelPtr Level::getSubLevelAtPosition(const MapPosition& position) con
 		return m_levelParts[index];
 
 	return nullptr;
+}
+
+inline bool Level::isValidMapPosition(const MapPosition& position) const noexcept
+{
+	if (!isGmap() || m_map == nullptr)
+		return position.x() == 0 && position.y() == 0;
+	return position.x() < m_map->size.width() && position.y() < m_map->size.height();
 }
 
 inline StaticLevelDataPtr Level::getStaticLevelDataByName(const std::string_view levelPart) const noexcept

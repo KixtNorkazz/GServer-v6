@@ -157,6 +157,7 @@ struct ExternalServerCachedSettings
 	SettingCache<bool> itemDropEventsOnlyForGralats{"itemdropeventsonlyforgralats", false};
 	SettingCache<bool> projectilesStopOnWall{"projectilesstoponwall", true};
 	SettingCache<bool> runAllScriptEvents{"runallscriptevents", false};
+	SettingCache<bool> serversideGS2{"serverside_gs2", false};
 	SettingCache<std::vector<std::string>> npcCarryObjectImages{"npccarryobjectimages", {"bushitem.png","signitem.png","vaseitem.png","stoneitem.png","blackstoneitem.png","bombitem.png","hotbombitem.png","superbombitem.png","joltbombitem.png","hotjoltbombitem.png","noneitem.png"}};
 	// security
 	SettingCache<bool> normalAdminsCanChangeGralats{"normaladminscanchangegralats", true};
@@ -402,6 +403,7 @@ public:
 
 public:
 	bool processRCChat(std::string_view message, const std::weak_ptr<Player>& sender = {});
+	void disconnectPlayerByAdmin(const PlayerPtr& admin, const PlayerPtr& target, const CString& reason);
 
 public:
 	void sendToRC(const CString& pMessage, const std::weak_ptr<Player>& pSender = {});

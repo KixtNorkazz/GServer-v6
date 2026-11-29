@@ -517,6 +517,15 @@ GameVariable* GS1Visitor::getGameVariableFromStorage(const std::string_view iden
 	if (const auto serverStore = getServerStore(); serverStore != nullptr && serverStore->contains(identifier))
 		return serverStore->get(identifier).lock().get();
 
+	if (!type.has_value() && identifier.size() > 6 && identifier.starts_with("player"))
+	{
+		if (const auto player = findNearestScriptObjectSourceFromStack(ScriptObjectType::PLAYER); player.has_value())
+		{
+			if (auto property = getGameVariableFromSourceProperty(player.value(), identifier.substr(6), allowHidden); property != nullptr)
+				return property;
+		}
+	}
+
 	// 2. Property on the current source.
 	const auto currentSource = getCurrentSource();
 	if (const auto property = getGameVariableFromSourceProperty(currentSource, identifier, allowHidden); property != nullptr)
@@ -1020,6 +1029,8 @@ std::any GS1Visitor::visitStatementUserFunctionCall(GS1Parser::StatementUserFunc
 	return {};
 }
 
+extern thread_local bool g_gs1WritingCharProp;
+
 std::any GS1Visitor::visitStatementBuiltInCommand(GS1Parser::StatementBuiltInCommandContext* context)
 {
 	// Get the command.
@@ -1029,6 +1040,7 @@ std::any GS1Visitor::visitStatementBuiltInCommand(GS1Parser::StatementBuiltInCom
 	try
 	{
 		// Process the built-in command.
+		SetAndRestore writing{g_gs1WritingCharProp, command == "setcharprop" || g_gs1WritingCharProp};
 		processBuiltInCommand(this, context, command);
 	}
 	catch (const sleep_exception&)

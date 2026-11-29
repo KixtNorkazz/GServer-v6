@@ -116,6 +116,7 @@ void ExternalServerCachedSettings::bind(Server* server)
 
 	// npc-server
 	settings.track(serverside, forceClientsideLinks, forceClientsideSigns, enableItemDropEvents, itemDropEventsOnlyForGralats, projectilesStopOnWall, runAllScriptEvents, npcCarryObjectImages);
+	settings.track(serversideGS2);
 
 	// security
 	settings.track(normalAdminsCanChangeGralats, protectedWeapons, jailLevels);
@@ -1108,12 +1109,18 @@ void Server::saveWeapons()
 		if (weapon->isDefault())
 			continue;
 
-		std::filesystem::path weaponFile{std::format("weapon{}.txt", weaponName)};
+		std::filesystem::path weaponFile = fs::getHTMLEscapedFileName(std::format("weapon{}.txt", weaponName));
 		clock::time_point mod{clock::time_point::min()};
 
 		const auto fileData = m_fsServer.info(fs::FileCategory::WEAPON, weaponFile);
 		if (fileData != nullptr)
 			mod = fileData->getModTime();
+
+		if (fileData != nullptr && weapon->loadedFileTime != clock::time_point{} && mod > weapon->loadedFileTime + std::chrono::seconds(1))
+		{
+			log::printLine(log::server, "Weapon {} changed on disk since it was loaded: not saved over it.", weaponName);
+			continue;
+		}
 
 		if (weapon->modTime > mod)
 		{
@@ -1274,7 +1281,8 @@ std::shared_ptr<Level> Server::getLoadedLevel(std::string_view levelName, const 
 			if (LevelLoader::loadLevelInto(level->levelName, level))
 				m_levelList.insert(std::make_pair(string::toLower(level->levelName), level));
 		}
-		else return level;
+		if (level->loaded)
+			return level;
 	}
 
 	return getLoadedLevelNoHint(levelName);
@@ -1912,6 +1920,8 @@ bool Server::setFlag(std::string_view flagPair, const bool sendToPlayers)
 
 bool Server::setFlag(const std::string_view flagName, std::optional<std::string> flagValue, const bool sendToPlayers)
 {
+	const std::optional<std::string> sharedValue = flagValue.has_value() ? std::optional<std::string>{std::string{flagValue.value()}} : std::nullopt;
+
 	// Alter the flag if it exists.
 	const auto existing = Scripting.variables.get(flagName).lock();
 	if (existing != nullptr)
@@ -1951,9 +1961,9 @@ bool Server::setFlag(const std::string_view flagName, std::optional<std::string>
 	// And share it.
 	if (sendToPlayers && (!hasNPCServer() || flagName.starts_with("serverr.")))
 	{
-		if (!flagValue.has_value())
+		if (!sharedValue.has_value())
 			sendPacketToAll(CString() >> (char)PLO_FLAGSET << flagName);
-		else sendPacketToAll(CString() >> (char)PLO_FLAGSET << flagName << "=" << flagValue.value());
+		else sendPacketToAll(CString() >> (char)PLO_FLAGSET << flagName << "=" << sharedValue.value());
 	}
 
 	return true;
@@ -2030,6 +2040,25 @@ void Server::sendTriggerAction(const LevelPtr& toLevel, const NPCID fromNpcId, c
 
 ////////////////////////////////////////////////////////////////////////////////
 
+void Server::disconnectPlayerByAdmin(const PlayerPtr& admin, const PlayerPtr& target, const CString& reason)
+{
+	if (!reason.isEmpty())
+		log::printLine(log::rc, "{} disconnected {}: {}", admin->account.name, target->account.name, reason.text());
+	else
+		log::printLine(log::rc, "{} disconnected {}.", admin->account.name, target->account.name);
+
+	sendPacketToType(PLTYPE_ANYRC, CString() >> (char)PLO_RC_CHAT << admin->account.name << " disconnected " << target->account.name);
+
+	CString disconnectMessage = CString() << "One of the server administrators, " << admin->account.name << ", has disconnected you";
+	if (!reason.isEmpty())
+		disconnectMessage << " for the following reason: " << reason;
+	else
+		disconnectMessage << ".";
+
+	target->sendPacket(CString() >> (char)PLO_DISCMESSAGE << disconnectMessage);
+	deletePlayer(target);
+}
+
 bool Server::processRCChat(std::string_view message, const std::weak_ptr<Player>& sender)
 {
 	auto player = sender.lock();
@@ -2073,7 +2102,41 @@ bool Server::processRCChat(std::string_view message, const std::weak_ptr<Player>
 		return true;
 	}
 
-	if (words[0] == "/updatelevel" && words.size() != 1 && player->account.hasRight(PLPERM_UPDATELEVEL))
+	const auto mayScript = [&](uint32_t right) { return player->account.hasRight(right); };
+
+	if (words[0] == "/disconnect" && words.size() > 1 && mayScript(PLPERM_DISCONNECT))
+	{
+		std::string_view rest = message.substr(words[0].size());
+		const auto trim = [](std::string_view s) {
+			while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
+			while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.remove_suffix(1);
+			return s;
+		};
+		rest = trim(rest);
+		std::string_view acc;
+		if (!rest.empty() && rest.front() == '"')
+		{
+			const auto end = rest.find('"', 1);
+			acc = rest.substr(1, end == std::string_view::npos ? std::string_view::npos : end - 1);
+			rest = end == std::string_view::npos ? std::string_view{} : rest.substr(end + 1);
+		}
+		else
+		{
+			const auto end = rest.find(' ');
+			acc = rest.substr(0, end);
+			rest = end == std::string_view::npos ? std::string_view{} : rest.substr(end + 1);
+		}
+		rest = trim(rest);
+		if (rest.size() >= 2 && rest.front() == '"' && rest.back() == '"') rest = rest.substr(1, rest.size() - 2);
+
+		if (auto target = getPlayer(CString(std::string(acc)), PLTYPE_ANYCLIENT); target != nullptr)
+			disconnectPlayerByAdmin(player, target, CString(std::string(rest)));
+		else
+			player->sendPacket(CString() >> (char)PLO_RC_CHAT << "Server: " << std::string(acc) << " is not online.");
+		return true;
+	}
+
+	if (words[0] == "/updatelevel" && words.size() != 1 && mayScript(PLPERM_UPDATELEVEL))
 	{
 		for (std::string_view l : string::split(std::string_view{words[1]}))
 		{

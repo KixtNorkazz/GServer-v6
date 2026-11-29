@@ -248,22 +248,7 @@ HandlePacketResult PlayerRC::msgPLI_RC_DISCONNECTPLAYER(CString& pPacket)
 		return HandlePacketResult::Handled;
 	}
 
-	CString reason = pPacket.readString("");
-	if (!reason.isEmpty())
-		log::printLine(log::rc, "{} disconnected {}: {}", account.name, p->account.name, reason.text());
-	else
-		log::printLine(log::rc, "{} disconnected {}.", account.name, p->account.name);
-
-	m_server->sendPacketToType(PLTYPE_ANYRC, CString() >> (char)PLO_RC_CHAT << account.name << " disconnected " << p->account.name);
-
-	CString disconnectMessage = CString() << "One of the server administrators, " << account.name << ", has disconnected you";
-	if (!reason.isEmpty())
-		disconnectMessage << " for the following reason: " << reason;
-	else
-		disconnectMessage << ".";
-
-	p->sendPacket(CString() >> (char)PLO_DISCMESSAGE << disconnectMessage);
-	m_server->deletePlayer(p);
+	m_server->disconnectPlayerByAdmin(shared_from_this(), p, pPacket.readString(""));
 	return HandlePacketResult::Handled;
 }
 

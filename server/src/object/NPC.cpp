@@ -1383,15 +1383,15 @@ SetResults NPC::setProp(const NPCProp prop, const SetBy setBy, PropertyBase* bas
 		case NPCProp::SPRITE:
 		{
 			auto spriteProp = dynamic_cast<PropertySprite*>(base);
-			if (spriteProp == nullptr || spriteProp->sprite == character.sprite)
+			if (spriteProp == nullptr || (spriteProp->sprite == character.sprite && spriteProp->direction == character.direction))
 				SETPROP_RETURN_IGNORE;
+			const bool spriteChanged = spriteProp->sprite != character.sprite;
 
 			character.direction = spriteProp->direction;
 			character.sprite = spriteProp->sprite;
 			result.resultFlags.set(SetResults::getLatestOnSend);
 
-			// If we manually set a sprite, change the gani.
-			if (m_server->Generation != ServerGeneration::CLASSIC && character.sprite != 0)
+			if (spriteChanged && m_server->Generation != ServerGeneration::CLASSIC && character.sprite != 0)
 			{
 				auto gani = std::format("def[{}]", character.sprite);
 				//visFlags |= static_cast<uint8_t>(NPCVisFlags::UNKNOWNBIT5);

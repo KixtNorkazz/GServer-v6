@@ -59,6 +59,7 @@ public:
 
 	// Gets the compiled server script.
 	CompiledScriptResultPtr getCompiledServerScript(std::string_view who, std::string_view source);
+	CompiledScriptResultPtr getCompiledServerScript(std::string_view who, std::string_view source, std::string_view engineName);
 
 	/// @brief Gets a script engine by name.
 	/// @param name The name of the script engine to retrieve.

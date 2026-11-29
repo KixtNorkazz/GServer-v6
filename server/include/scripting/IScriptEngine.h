@@ -48,6 +48,8 @@ public:
 public:
 	virtual CompiledScriptResult compileScript(ScriptCompilationTarget target, std::string_view who, std::string_view script) = 0;
 	virtual bool reset() = 0;
+	virtual void update() {}
+	virtual void beforeSave() {}
 
 public:
 	virtual bool execute(ScriptEvent& event, ScriptObject source, CompiledScriptResultPtr context) = 0;

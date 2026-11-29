@@ -33,6 +33,7 @@
 #include <misc/WordFilter.h>
 #include <network/IPacketHandler.h>
 #include <npcserver/NPCServer.h>
+#include <set>
 #include <object/NPC.h>
 #include <object/Player.h>
 #include <object/Weapon.h>
@@ -88,7 +89,7 @@ static PacketHandleArray GeneratePacketHandlers()
 	handlers[PLI_PRIVATEMESSAGE] = &PlayerClient::msgPLI_PRIVATEMESSAGE;
 	handlers[PLI_NPCWEAPONDEL] = &PlayerClient::msgPLI_NPCWEAPONDEL;
 	handlers[PLI_LEVELWARPMOD] = &PlayerClient::msgPLI_LEVELWARP; // Shared with PLI_LEVELWARP
-	handlers[PLI_ITEMTAKE] = &PlayerClient::msgPLI_ITEMDEL;       // Shared with PLI_ITEMDEL
+	handlers[PLI_ITEMTAKE] = &PlayerClient::msgPLI_ITEMDEL;
 	handlers[PLI_WEAPONADD] = &PlayerClient::msgPLI_WEAPONADD;
 	handlers[PLI_UPDATEFILE] = &PlayerClient::msgPLI_UPDATEFILE;
 	handlers[PLI_ADJACENTLEVEL] = &PlayerClient::msgPLI_ADJACENTLEVEL;
@@ -107,6 +108,7 @@ static PacketHandleArray GeneratePacketHandlers()
 	handlers[PLI_UPDATEWEAPON] = &PlayerClient::msgPLI_UPDATEWEAPON;
 	handlers[PLI_UPDATEPACKAGEREQUESTFILE] = &PlayerClient::msgPLI_UPDATEPACKAGEREQUESTFILE;
 	handlers[PLI_UPDATECLASS] = &PlayerClient::msgPLI_UPDATECLASS;
+	handlers[PLI_RC_FILEBROWSER_UP] = &PlayerClient::msgPLI_UPLOADFILE;
 
 	return handlers;
 }
@@ -118,6 +120,12 @@ HandlePacketResult PlayerClient::handlePacket(const std::optional<uint8_t> id, C
 	static PacketHandleArray PacketHandlers = GeneratePacketHandlers();
 
 	const auto handle = id.has_value() ? PacketHandlers[id.value()] : nullptr;
+	if (id.has_value() && std::getenv("GS2_PACKETLOG") != nullptr)
+	{
+		std::string preview;
+		for (int i = 0; i < packet.length() && preview.size() < 60; ++i) { const char c = packet.text()[i]; preview += (c >= 32 && c < 127) ? c : '.'; }
+		log::printLine(log::script, "PKT {} <- id {} len {}: {}", account.name, static_cast<int>(id.value()), packet.length(), preview);
+	}
 	if (handle == nullptr)
 		return Player::handlePacket(id, packet);
 
@@ -590,7 +598,22 @@ bool PlayerClient::sendLogin()
 		sendPacket(CString() >> (char)PLO_NPCWEAPONDEL << "Bomb");
 		sendPacket(CString() >> (char)PLO_NPCWEAPONDEL << "Bow");
 
+		if (getVersion() >= CLVER_5_07 && m_server->Generation == ServerGeneration::MODERN)
+		{
+			std::set<std::string> announced;
+			for (const auto& weaponName : account.weapons)
+			{
+				if (auto weapon = m_server->getWeapon(weaponName); weapon != nullptr)
+				{
+					for (const auto& scriptClass : weapon->getJoinedClasses())
+						if (announced.insert(scriptClass->name).second)
+							scriptClass->registerWithPlayer(shared_from_this());
+				}
+			}
+		}
+
 		// Send the player's weapons.
+		const bool listFirst = std::getenv("GS2_WEAPONS_ONE_BY_ONE") == nullptr;
 		for (const auto& weaponName : account.weapons)
 		{
 			auto weapon = m_server->getWeapon(weaponName);
@@ -606,8 +629,12 @@ bool PlayerClient::sendLogin()
 				}
 				continue;
 			}
-			weapon->registerWeaponWithPlayer(shared_from_this());
+			weapon->registerWeaponWithPlayer(shared_from_this(), listFirst ? 1 : 0);
 		}
+		if (listFirst)
+			for (const auto& weaponName : account.weapons)
+				if (auto weapon = m_server->getWeapon(weaponName); weapon != nullptr)
+					weapon->registerWeaponWithPlayer(shared_from_this(), 2);
 
 		// Send any protected weapons we do not have.
 		for (const auto& weapon : m_server->cached.protectedWeapons.getValue())
@@ -674,6 +701,42 @@ clock::time_point PlayerClient::getFrameStartTime() const noexcept
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+
+namespace
+{
+	std::string plNoComma(std::string_view s)
+	{
+		std::string out;
+		for (const char c : s) { if (c == ',') out += "&#44;"; else out += c; }
+		return out;
+	}
+
+	void plForward(Player* to, Player* from, std::string_view kind, std::string_view guild, std::string_view text)
+	{
+		std::vector<std::string> fields{"clientside", "-Playerlist_v6"};
+		if (kind == "mass")
+			fields.insert(fields.end(), {"pm"s, from->account.name, plNoComma(from->account.character.nickName), "player"s, "mass"s});
+		else
+			fields.insert(fields.end(), {"gm"s, plNoComma(guild), from->account.name, plNoComma(from->account.character.nickName)});
+		for (size_t f = 0, comma = 0; comma != std::string_view::npos; f = comma + 1)
+		{
+			comma = text.find(',', f);
+			fields.emplace_back(text.substr(f, comma == std::string_view::npos ? std::string_view::npos : comma - f));
+		}
+		to->sendPacket(CString() >> (char)PLO_TRIGGERACTION >> (short)0 >> (int)0 >> (char)0 >> (char)0 << string::toCSV(fields));
+	}
+
+	bool plMayForward(const std::string& account, std::string_view text, int seconds)
+	{
+		static std::unordered_map<std::string, std::pair<std::chrono::steady_clock::time_point, std::string>> last;
+		const auto now = std::chrono::steady_clock::now();
+		auto& [when, what] = last[account];
+		if (what == text || (when.time_since_epoch().count() != 0 && now - when < std::chrono::seconds{seconds})) return false;
+		when = now;
+		what = std::string{text};
+		return true;
+	}
+}
 
 bool PlayerClient::processChat(const CString& pChat)
 {
@@ -1094,6 +1157,23 @@ bool PlayerClient::processChat(const CString& pChat)
 		msg << CString(seconds) << "s";
 		setChat(CString() << "onlinetime: " << msg);
 	}
+	else if ((chatParse[0] == "/mass" || chatParse[0] == "/m" || chatParse[0] == "/toguild") && pChat.length() > chatParse[0].length() + 1)
+	{
+		const bool guildMsg = chatParse[0] == "/toguild";
+		const size_t skip = chatParse[0] == "/m" ? 2 : chatParse[0] == "/mass" ? 6 : 8;
+		std::string text{std::string_view{pChat.text(), static_cast<size_t>(pChat.length())}.substr(skip, 64)};
+		text = std::string{string::trim(text)};
+		if (!text.empty() && (!guildMsg || m_guild.length() != 0) && plMayForward(account.name, text, chatParse[0] == "/mass" ? 19 : chatParse[0] == "/m" ? 5 : 2))
+		{
+			for (auto& [pid, p] : m_server->getPlayerList())
+			{
+				if (p.get() == this || !p->isClient()) continue;
+				if (guildMsg && p->getGuild() != m_guild) continue;
+				plForward(p.get(), this, guildMsg ? "gm" : "mass", m_guild.toStringView(), text);
+			}
+			log::printLine(log::server, "[PM] {} -> {} (chat): {}", account.name, guildMsg ? "guild " + m_guild.toString() : "everybody"s, text);
+		}
+	}
 	else if (chatParse[0] == "toguild:")
 	{
 		processed = true;
@@ -1103,6 +1183,11 @@ bool PlayerClient::processChat(const CString& pChat)
 		CString pm = pChat.text() + 8;
 		pm.trimI();
 		if (pm.length() == 0) return false;
+
+		if (plMayForward(account.name, std::string_view{pm.text(), static_cast<size_t>(pm.length())}.substr(0, 64), 2))
+			for (auto& [pid, p] : m_server->getPlayerList())
+				if (p.get() != this && p->isClient() && p->getGuild() == m_guild)
+					plForward(p.get(), this, "gm", m_guild.toStringView(), std::string_view{pm.text(), static_cast<size_t>(pm.length())}.substr(0, 64));
 
 		// Send PM to guild members.
 		int num = 0;
@@ -1295,6 +1380,13 @@ bool PlayerClient::warp(const std::shared_ptr<Level>& level, const PixelPosition
 		account.character.mapY = mapPosition.y();
 		this->modTime[PROPID(PlayerProp::GMAPLEVELX)] = m_server->getFrameStartTime();
 		this->modTime[PROPID(PlayerProp::GMAPLEVELY)] = m_server->getFrameStartTime();
+
+		if (!hasSeenFile(level->levelName))
+		{
+			sendFile(std::filesystem::path{level->levelName});
+			for (int flushes = 0; flushes < 4096 && m_fileQueue.canSend(); ++flushes)
+				m_fileQueue.sendCompress(true);
+		}
 		sendPacket(CString() >> (char)PLO_PLAYERWARP2 << getProp<PlayerProp::X>().serialize() << getProp<PlayerProp::Y>().serialize() << getProp<PlayerProp::Z>().serialize() >> (char)mapPosition.x() >> (char)mapPosition.y() << level->levelName);
 	}
 	else
@@ -1373,7 +1465,9 @@ bool PlayerClient::enterSubLevel(const std::shared_ptr<SubLevel>& subLevel, cons
 	if (level == nullptr)
 		return false;
 
-	if (!sendDynamicLevelData(subLevel->parentLevel.lock(), clientCachedTime))
+	const auto seenAt = getLevelLastEnteredTime(subLevel.get());
+	const bool sentThisFrame = seenAt.has_value() && seenAt.value() == getFrameStartTime();
+	if (!sentThisFrame && !sendDynamicLevelData(subLevel->parentLevel.lock(), clientCachedTime))
 		return false;
 
 	// If the level is a sparring zone and you have 100 AP, change AP to 99 and
@@ -1485,11 +1579,9 @@ bool PlayerClient::sendStaticLevelData(const std::shared_ptr<StaticLevelData>& s
 
 	const PlayerPtr self = shared_from_this();
 	auto levelModTime = clock::to_time_t(staticLevelData->modTime);
+	const bool seenThisSession = getLevelLastEnteredTimeForWarping(staticLevelData.get()).has_value();
 	if (!clientCachedTime.has_value()) clientCachedTime = levelModTime;
-	if (!m_loaded) clientCachedTime = std::nullopt;
-
-	if (m_loaded && clientCachedTime == levelModTime)
-		return true;
+	const bool sendBoard = !m_loaded || !seenThisSession || clientCachedTime.value() < levelModTime;
 
 	bool sentBoard = false;
 
@@ -1506,7 +1598,7 @@ bool PlayerClient::sendStaticLevelData(const std::shared_ptr<StaticLevelData>& s
 	// If we have not entered this level during this session, send board data.
 	// Also send if the client sends a cache time that doesn't match the level.
 	// Clients will cache level data so this can be skipped if nothing has changed.
-	if (!clientCachedTime.has_value() || clientCachedTime.value() < levelModTime)
+	if (sendBoard)
 	{
 		// Send board data (tiles, layers, heights).
 		if (subLevel != nullptr)
@@ -1556,11 +1648,9 @@ bool PlayerClient::sendStaticLevelData(const std::shared_ptr<StaticLevelData>& s
 
 	// Fix the level name.
 	// If the player is on a gmap, we need to set the level back to the gmap.
+	sendPacket(CString() >> (char)PLO_LEVELNAME << getLevelName());
 	if (subLevel != nullptr && subLevel->isOnGmap)
-	{
-		sendPacket(CString() >> (char)PLO_LEVELNAME << getLevelName());
 		sendPacket(CString() >> (char)PLO_LEVELBOARD);
-	}
 
 	// If the player is the leader on their level, also send the isleader packet.
 	checkAndInformIfLevelLeader();
@@ -1597,6 +1687,20 @@ bool PlayerClient::sendDynamicLevelData(const std::shared_ptr<Level>& level, std
 
 	// Send NPCs.
 	level->sendNPCsToPlayer(self, cachedModTime);
+
+	cacheDynamicLevelAsSeen(subLevel);
+	if (level->isGmap())
+	{
+		for (int j = -1; j <= 1; ++j)
+		{
+			for (int k = -1; k <= 1; ++k)
+			{
+				if (j == 0 && k == 0) continue;
+				if (const auto adjacentSubLevel = level->getSubLevelAtPosition(getMapPosition().translate(j, k)); adjacentSubLevel != nullptr)
+					cacheDynamicLevelAsSeen(adjacentSubLevel);
+			}
+		}
+	}
 
 	// Move the carry NPC to the new level.
 	if (m_carryNPC != 0)
@@ -1867,14 +1971,14 @@ void PlayerClient::testForTouch(SetResults& result, uint8_t movementDirection)
 
 	if (const auto level = getLevel(); level != nullptr)
 	{
-		// Test for NPC touch.
 		bool touchedNPC = false;
-		for (const auto& npcId : level->findIntersectingNPCsForCollision(testBox))
+		for (const auto& npcId : level->findIntersectingNPCsForEvent(testBox))
 		{
 			if (auto npc = m_server->getNPC(npcId); npc != nullptr)
 			{
 				npc->scripting.events.addEvent(ScriptEventType::PLAYERTOUCHSME, source::FromPlayer(m_id));
 				touchedNPC = true;
+				if (std::getenv("GS2_DEBUG") != nullptr) log::printLine(log::script, "GS2 debug: playertouchsme {} by {} (shape {}x{})", npc->id, account.name, npc->shape.width(), npc->shape.height());
 			}
 		}
 		if (touchedNPC)
@@ -1882,7 +1986,7 @@ void PlayerClient::testForTouch(SetResults& result, uint8_t movementDirection)
 			const auto eventDistance = m_server->cached.eventDistance.getValue() * Level::pixelsPerTile().width();
 			for (const auto& npcId : level->findNPCsInRangeByDistance(testBox.position, eventDistance))
 			{
-				auto intersectingNPCs = level->findIntersectingNPCsForCollision(testBox);
+				auto intersectingNPCs = level->findIntersectingNPCsForEvent(testBox);
 				if (!std::ranges::contains(intersectingNPCs, npcId))
 				{
 					if (auto npc = m_server->getNPC(npcId); npc != nullptr)

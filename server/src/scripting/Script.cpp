@@ -1,7 +1,12 @@
+#include <cctype>
 #include <algorithm>
 #include <any>
 #include <array>
 #include <format>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <iterator>
 #include <numeric>
 #include <string>
@@ -25,6 +30,7 @@
 #include <scripting/ScriptSystem.h>
 #include <scripting/ScriptTypes.h>
 #include <scripting/gs1/ScriptEngineGS1.h>
+#include <scripting/gs2/ScriptEngineGS2.h>
 #include <utilities/CommonTypes.h>
 #include <utilities/StringUtils.h>
 #include <utilities/std/generator.h>
@@ -228,6 +234,15 @@ struct ExecutionProfiler
 } // namespace
 
 //----------------------------
+
+std::vector<std::string> Script::getClientJoinedClassNames() const
+{
+	std::vector<std::string> names;
+	if (m_client_compiled == nullptr) return names;
+	for (const auto& kvp : m_client_compiled->joinedClasses)
+		names.emplace_back(kvp.first);
+	return names;
+}
 
 // NOLINTNEXTLINE(*-no-recursion)
 std::generator<decltype(ScriptExecutionContext::joinedClasses)::const_reference> Script::getServerJoinedClasses() const noexcept
@@ -537,6 +552,45 @@ void Script::split(std::string& source) noexcept
 	if (server && (!server->hasNPCServer() || server->cached.serverside.getValue() == false))
 		hasServerSide = false;
 
+
+	if (hasServerSide && source.find(clientSideTerminator) == std::string::npos && source.find("//#SERVERSIDE") == std::string::npos
+		&& source.find("function ") == std::string::npos)
+	{
+		static constexpr std::array<std::string_view, 30> clientOnly = {
+			"setshape2", "showimg", "showimg2", "changeimgcolors", "changeimgzoom", "changeimgvis", "changeimgpart", "changeimgmode",
+			"hideimg", "hideimgs", "drawaslight", "setcoloreffect", "setzoomeffect", "seteffectmode", "seteffect", "addtiledef",
+			"addtiledef2", "removetiledefs", "play", "playlooped", "dontblocklocal", "blockagainlocal", "hidelocal", "showlocal",
+			"replaceani", "timereverywhere", "putleaps", "showani", "showpoly", "showpoly2"};
+		std::string low = source;
+		for (auto& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+		auto isWordChar = [](char ch) { return std::isalnum(static_cast<unsigned char>(ch)) || ch == '_' || ch == '.'; };
+		bool clientScript = false;
+		for (const auto cmd : clientOnly)
+		{
+			for (size_t pos = low.find(cmd); !clientScript && pos != std::string::npos; pos = low.find(cmd, pos + 1))
+			{
+				const size_t end = pos + cmd.size();
+				clientScript = (pos == 0 || !isWordChar(low[pos - 1])) && end < low.size() && (low[end] == ' ' || low[end] == '\t' || low[end] == '(' || low[end] == ';');
+			}
+			if (clientScript) break;
+		}
+		if (clientScript)
+			source = std::string{clientSideTerminator} + "\n" + source;
+	}
+
+	if (hasServerSide)
+	{
+		const auto clientPos = source.find(clientSideTerminator);
+		const auto serverPos = clientPos == std::string::npos ? std::string::npos : source.find("//#SERVERSIDE", clientPos);
+		if (serverPos != std::string::npos)
+		{
+			const auto eol = source.find('\n', serverPos);
+			const std::string serverTail = eol == std::string::npos ? std::string{} : source.substr(eol + 1);
+			const std::string clientPart = source.substr(clientPos, serverPos - clientPos);
+			source = source.substr(0, clientPos) + "\n" + serverTail + "\n" + clientPart;
+		}
+	}
+
 	// If we have serverside code, find the start of the clientside terminator.
 	auto clientside = source.begin();
 	if (hasServerSide)
@@ -583,6 +637,178 @@ void Script::split(std::string& source) noexcept
 	}
 }
 
+static std::string gs1CacheKey(std::string_view src)
+{
+	std::string text{src};
+	const auto first = text.find_first_not_of(" \t\r\n");
+	if (first == std::string::npos)
+		return {};
+	const auto last = text.find_last_not_of(" \t\r\n");
+	std::uint64_t h = 1469598103934665603ull;
+	for (size_t i = first; i <= last; ++i)
+	{
+		h ^= static_cast<unsigned char>(text[i]);
+		h *= 1099511628211ull;
+	}
+	return std::format("{:016x}", h);
+}
+
+static const std::string& translatedClientScript(std::string_view original)
+{
+	std::string_view src;
+	if (const auto sep = original.find(clientSideTerminator); sep != std::string_view::npos)
+	{
+		const auto eol = original.find('\n', sep);
+		src = eol == std::string_view::npos ? std::string_view{} : original.substr(eol + 1);
+	}
+	else if (original.find("//#SERVERSIDE") == std::string_view::npos)
+	{
+		src = original;
+	}
+	static std::unordered_map<std::string, std::string> cache;
+	static const std::string none;
+	const auto key = gs1CacheKey(src);
+	if (key.empty())
+		return none;
+	if (const auto it = cache.find(key); it != cache.end())
+	{
+				return it->second;
+	}
+	std::string out;
+	if (!std::ifstream{"gs2cache/" + key + ".gs2", std::ios::binary} && !std::ifstream{"gs2cache/" + key + ".none", std::ios::binary} && !std::ifstream{"gs2cache/" + key + ".bad", std::ios::binary}
+	    && std::ifstream{"gs2cache/gs1_to_gs2.py", std::ios::binary})
+	{
+		{
+			std::ofstream in{"gs2cache/" + key + ".in", std::ios::binary};
+			in << src;
+		}
+		const std::string cmd = "python3 -I gs2cache/gs1_to_gs2.py --one gs2cache/" + key + ".in --classes scripts > gs2cache/" + key + ".tmp 2>/dev/null";
+		const int rc = std::system(cmd.c_str());
+		std::error_code ec;
+		std::filesystem::remove("gs2cache/" + key + ".in", ec);
+		if (rc == 0 && std::filesystem::exists("gs2cache/" + key + ".tmp", ec) && std::filesystem::file_size("gs2cache/" + key + ".tmp", ec) > 0)
+			std::filesystem::rename("gs2cache/" + key + ".tmp", "gs2cache/" + key + ".gs2", ec);
+		else
+		{
+			std::filesystem::remove("gs2cache/" + key + ".tmp", ec);
+			std::ofstream{"gs2cache/" + key + ".none"};
+		}
+	}
+	if (std::ifstream in{"gs2cache/" + key + ".gs2", std::ios::binary}; in)
+	{
+		std::ostringstream ss;
+		ss << in.rdbuf();
+		std::string text = ss.str();
+		if (text.starts_with("//#CLIENTSIDE"))
+		{
+			const auto eol = text.find('\n');
+			text = eol == std::string::npos ? std::string{} : text.substr(eol + 1);
+		}
+		std::replace(text.begin(), text.end(), '\n', '\xa7');
+		out = string::trim(text);
+	}
+	return cache.emplace(key, std::move(out)).first->second;
+}
+
+static void checkGs2Cache(ScriptSystem& scripting)
+{
+	static bool done = false;
+	if (done || !std::filesystem::exists("gs2cache/CHECK"))
+		return;
+	done = true;
+	std::ofstream report{"gs2cache/CHECK.out", std::ios::trunc};
+	size_t total = 0, bad = 0;
+	std::error_code ec;
+	std::vector<std::filesystem::path> files;
+	for (const auto& entry : std::filesystem::directory_iterator{"gs2cache", ec})
+		if (entry.path().extension() == ".gs2")
+			files.push_back(entry.path());
+	for (const auto& path : files)
+	{
+		std::ifstream in{path, std::ios::binary};
+		std::ostringstream ss;
+		ss << in.rdbuf();
+		std::string text = ss.str();
+		if (text.starts_with("//#CLIENTSIDE"))
+		{
+			const auto eol = text.find('\n');
+			text = eol == std::string::npos ? std::string{} : text.substr(eol + 1);
+		}
+		std::replace(text.begin(), text.end(), '\n', '\xa7');
+		++total;
+		if (scripting.getCompiledClientScript(path.stem().string(), string::trim(text)) == nullptr)
+		{
+			++bad;
+			report << path.stem().string() << "\n";
+			auto badPath = path;
+			badPath.replace_extension(".bad");
+			std::filesystem::rename(path, badPath, ec);
+		}
+	}
+	report << "checked " << total << ", refused " << bad << "\n";
+	std::filesystem::remove("gs2cache/CHECK", ec);
+}
+
+static bool looksLikeGs2(std::string_view src) noexcept
+{
+	if (src.empty())
+		return false;
+	if (src.find("//#GS2") != std::string_view::npos || src.find("new Gui") != std::string_view::npos)
+		return true;
+
+	auto isSpace = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\xa7'; };
+	auto isIdent = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '.'; };
+
+	constexpr std::string_view kw = "function";
+	for (auto pos = src.find(kw); pos != std::string_view::npos; pos = src.find(kw, pos + 1))
+	{
+		if (pos > 0 && (std::isalnum(static_cast<unsigned char>(src[pos - 1])) || src[pos - 1] == '_'))
+			continue;
+
+		auto back = pos;
+		while (back > 0 && isSpace(src[back - 1]))
+			--back;
+		if (back >= 6 && src.substr(back - 6, 6) == "public" && back != pos)
+			return true;
+
+		auto i = pos + kw.size();
+		const auto afterKw = i;
+		while (i < src.size() && isSpace(src[i]))
+			++i;
+		if (i == afterKw)
+			continue;
+		const auto nameStart = i;
+		while (i < src.size() && isIdent(src[i]))
+			++i;
+		const auto name = src.substr(nameStart, i - nameStart);
+		if (name.size() > 2 && ((name[0] == 'o' && name[1] == 'n') || name.find('.') != std::string_view::npos))
+			return true;
+	}
+	return false;
+}
+
+static bool serverPartLooksLikeGs2(std::string_view src) noexcept
+{
+	if (looksLikeGs2(src)) return true;
+	if (src.find("temp.") != std::string_view::npos) return true;
+	static const std::regex joinCall{R"(\bjoin\s*\(\s*")"};
+	if (std::regex_search(src.begin(), src.end(), joinCall)) return true;
+	static const std::regex withParams{R"(\bfunction\s+[A-Za-z_][\w.]*\s*\(\s*[A-Za-z_])"};
+	if (std::regex_search(src.begin(), src.end(), withParams)) return true;
+	std::string code;
+	code.reserve(src.size());
+	for (size_t i = 0; i < src.size(); ++i)
+	{
+		if (src.compare(i, 2, "//") == 0) { while (i < src.size() && src[i] != '\n') ++i; code += '\n'; continue; }
+		if (src.compare(i, 2, "/*") == 0) { const auto e = src.find("*/", i + 2); if (e == std::string_view::npos) break; i = e + 1; code += ' '; continue; }
+		if (src[i] == '"') { ++i; while (i < src.size() && src[i] != '"' && src[i] != '\n') { if (src[i] == '\\') ++i; ++i; } code += "\"\""; continue; }
+		code += src[i];
+	}
+	if (code.find_first_not_of(" \t\r\n") == std::string::npos) return true;
+	static const std::regex methodCall{R"((\)|\b[A-Za-z_]\w*)\s*\.\s*[A-Za-z_]\w*\s*\()"};
+	return std::regex_search(code.begin(), code.end(), methodCall);
+}
+
 void Script::compileScript() noexcept
 {
 	m_client_compiled.reset();
@@ -617,12 +843,30 @@ void Script::compileScript() noexcept
 	}
 	else if (server->Generation == ServerGeneration::MODERN)
 	{
+		checkGs2Cache(npcServer->scripting);
+
 		// Special case sparringzone.
 		// Even though modern servers support clientside GS2, a sparringzone script is still kept as-is and sent with NPCProp::SCRIPT.
 		const bool isSparringZone = m_clientside_source == "sparringzone" || m_clientside_source == "//#CLIENTSIDE\nsparringzone";
 
-		if (!isSparringZone) m_client_compiled = npcServer->scripting.getCompiledClientScript(m_who, m_clientside_source);
-		m_server_compiled = npcServer->scripting.getCompiledServerScript(m_who, m_serverside_source);
+		if (!isSparringZone)
+		{
+			if (looksLikeGs2(m_clientside_source))
+			{
+				m_client_compiled = npcServer->scripting.getCompiledClientScript(m_who, m_clientside_source);
+			}
+			else
+			{
+				if (const auto& translated = translatedClientScript(m_original_source); !translated.empty())
+					m_client_compiled = npcServer->scripting.getCompiledClientScript(m_who, translated);
+				else
+					m_client_compiled = npcServer->scripting.getCompiledClientScript(m_who, m_clientside_source);
+			}
+		}
+		if (server->cached.serversideGS2.getValue() && serverPartLooksLikeGs2(m_serverside_source))
+			m_server_compiled = npcServer->scripting.getCompiledServerScript(m_who, m_serverside_source, gs2::ScriptEngineGS2::EngineName);
+		if (m_server_compiled == nullptr)
+			m_server_compiled = npcServer->scripting.getCompiledServerScript(m_who, m_serverside_source);
 		if (m_client_compiled != nullptr && m_client_compiled->identifier.empty())
 			m_client_compiled->identifier = m_who.empty() ? "(client:unnamed)" : m_who;
 		if (m_server_compiled != nullptr && m_server_compiled->identifier.empty())
@@ -644,4 +888,14 @@ void Script::compileScript() noexcept
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+bool scriptLooksLikeGs2(std::string_view src) noexcept
+{
+	return looksLikeGs2(src);
+}
+
+std::string gs1ClientTranslation(std::string_view original)
+{
+	return translatedClientScript(original);
+}
+
 } // end namespace preagonal

@@ -261,6 +261,8 @@ void FileSystem::defaultWatchCallback(uint32_t id, const std::filesystem::path& 
 					// Update the file entry.
 					iter->second->file = dir / file;
 					iter->second->file.make_preferred();
+					const auto renamedModTime = std::filesystem::last_write_time(iter->second->file, ec);
+					if (!ec) iter->second->modifiedTime = renamedModTime;
 					iter->second->categories.reset();
 					assignCategoriesToFileData(*iter->second.get());
 
@@ -297,6 +299,10 @@ void FileSystem::defaultWatchCallback(uint32_t id, const std::filesystem::path& 
 
 				entry->file = dir / file;
 				entry->file.make_preferred();
+				entry->fileSize = std::filesystem::file_size(entry->file, ec);
+				if (ec) return;
+				entry->modifiedTime = std::filesystem::last_write_time(entry->file, ec);
+				if (ec) return;
 				assignCategoriesToFileData(*entry);
 
 				iter = m_files.insert(std::make_pair(file.filename(), std::move(entry)));

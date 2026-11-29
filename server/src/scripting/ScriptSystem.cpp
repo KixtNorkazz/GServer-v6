@@ -23,8 +23,12 @@ namespace preagonal
 
 static std::variant<ScriptCompilationFailureType, CompiledScriptResultPtr> getCompiledScript(IScriptEngine* engine, hash_map<CompiledScriptResultPtr>& cache, ScriptCompilationTarget target, const std::string_view who, const std::string_view source)
 {
-	// Check cache.
-	const size_t script_hash = string::string_hash{}(source);
+	std::string key;
+	key.reserve(source.size() + 16);
+	key.append(engine->getEngineName()).push_back('\x01');
+	key.push_back(target == ScriptCompilationTarget::SERVER ? 'S' : 'C');
+	key.append(source);
+	const size_t script_hash = string::string_hash{}(key);
 	if (const auto it = cache.find(script_hash); it != cache.end())
 		return it->second;
 
@@ -131,6 +135,20 @@ CompiledScriptResultPtr ScriptSystem::getCompiledClientScript(const std::string_
 	return nullptr;
 }
 
+CompiledScriptResultPtr ScriptSystem::getCompiledServerScript(const std::string_view who, const std::string_view source, const std::string_view engineName)
+{
+	auto trimmed = string::trim(source);
+	if (trimmed.empty())
+		return nullptr;
+	const auto engine = m_script_engines.find(engineName);
+	if (engine == m_script_engines.end())
+		return nullptr;
+	auto result = getCompiledScript(engine->second.get(), m_script_cache, ScriptCompilationTarget::SERVER, who, trimmed);
+	if (auto success = getSuccess(result); success.has_value())
+		return success.value();
+	return nullptr;
+}
+
 CompiledScriptResultPtr ScriptSystem::getCompiledServerScript(const std::string_view who, const std::string_view source)
 {
 	// Check for empty source.
@@ -143,8 +161,8 @@ CompiledScriptResultPtr ScriptSystem::getCompiledServerScript(const std::string_
 	if (trimmed.starts_with("//#"))
 	{
 		// Read the line and get the script engine we are going to use.
-		if (const auto engine = string::extractLine(trimmed).substr(3); !engine.empty())
-			script_engine = string::toLower(engine);
+		if (const auto engine = string::toLower(string::extractLine(trimmed).substr(3)); !engine.empty() && m_script_engines.contains(engine))
+			script_engine = engine;
 	}
 
 	auto compileScript = [this](const std::string_view scriptEngine, const std::string_view target, const std::string_view script) -> std::variant<ScriptCompilationFailureType, CompiledScriptResultPtr>
