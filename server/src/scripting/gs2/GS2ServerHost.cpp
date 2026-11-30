@@ -798,6 +798,17 @@ bool npcCommand(const NPCPtr& npc, const std::string& low, std::vector<Value>& a
 		else return false;
 		return true;
 	}
+	if (low == "triggeraction")
+	{
+		const auto level = npc->getLevel();
+		if (level == nullptr) return true;
+		const float gx = static_cast<float>(num(arg(args, 0))) + static_cast<float>(npc->character.mapX * 64);
+		const float gy = static_cast<float>(num(arg(args, 1))) + static_cast<float>(npc->character.mapY * 64);
+		std::string params;
+		for (size_t i = 3; i < args.size(); ++i) { if (i > 3) params += ","; params += text(args[i]); }
+		g_host->server()->sendTriggerAction(level, npc->id, toPixelPosition(TilePosition{gx, gy}), text(arg(args, 2)), params);
+		return true;
+	}
 	if (low == "setcharani" || low == "setani") { npc->setPropWith<NPCProp::GANI>(SetBy::SERVER, text(arg(args, 0))); return true; }
 	if (low == "message") { npc->setPropWith<NPCProp::MESSAGE>(SetBy::SERVER, text(arg(args, 0))); return true; }
 	if (low == "setimg") { setImageWithShape(npc, text(arg(args, 0))); return true; }

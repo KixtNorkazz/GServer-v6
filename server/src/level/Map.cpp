@@ -142,8 +142,14 @@ Map::Map(is_gmap_t, const std::filesystem::path& fileName)
 
 			line = file->readLine();
 			lineView = string::trim(line);
-			while (!lineView.starts_with("LEVELNAMESEND"))
+			while (!lineView.starts_with("LEVELNAMESEND") && !(lineView.empty() && file->finishedReading()))
 			{
+				if (lineView.empty())
+				{
+					line = file->readLine();
+					lineView = string::trim(line);
+					continue;
+				}
 				if (currentPosition.y() < constructSize.height())
 				{
 					for (auto& levelName : string::fromCSV(lineView))

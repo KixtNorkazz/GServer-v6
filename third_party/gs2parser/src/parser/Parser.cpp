@@ -841,6 +841,49 @@ void ParserContext::addParserError(const std::string& errmsg)
 	addError({ ErrorLevel::E_ERROR, GS2CompilerError::ErrorCategory::Parser, std::move(msg) });
 }
 
+static void flattenCaseBlocks(std::string& src)
+{
+	enum class Ctx { Other, Switch, CaseBlock };
+	struct Open { Ctx ctx; size_t pos; bool hasLabel; };
+	std::vector<Open> stack;
+	std::vector<size_t> drop;
+	auto isWord = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+	auto wordAt = [&](size_t i, std::string_view w) {
+		return src.compare(i, w.size(), w) == 0 && (i == 0 || !isWord(src[i - 1])) && (i + w.size() >= src.size() || !isWord(src[i + w.size()]));
+	};
+	bool switchNext = false;
+	int parenDepth = 0;
+	char lastSig = 0;
+	for (size_t i = 0; i < src.size(); ++i)
+	{
+		const char ch = src[i];
+		if (ch == '/' && i + 1 < src.size() && src[i + 1] == '/') { i = src.find('\n', i); if (i == std::string::npos) break; continue; }
+		if (ch == '/' && i + 1 < src.size() && src[i + 1] == '*') { i = src.find("*/", i + 2); if (i == std::string::npos) break; ++i; continue; }
+		if (ch == '"') { for (++i; i < src.size() && src[i] != '"' && src[i] != '\n'; ++i) if (src[i] == '\\') ++i; lastSig = '"'; continue; }
+		if (std::isspace(static_cast<unsigned char>(ch))) continue;
+		if (wordAt(i, "switch")) { switchNext = true; parenDepth = 0; i += 5; lastSig = 'h'; continue; }
+		if ((wordAt(i, "case") || wordAt(i, "default")) && !stack.empty() && stack.back().ctx == Ctx::CaseBlock)
+			stack.back().hasLabel = true;
+		if (ch == '(') ++parenDepth;
+		else if (ch == ')') --parenDepth;
+		else if (ch == '{')
+		{
+			Ctx ctx = Ctx::Other;
+			if (switchNext && parenDepth == 0) { ctx = Ctx::Switch; switchNext = false; }
+			else if (lastSig == ':' && !stack.empty() && stack.back().ctx == Ctx::Switch) ctx = Ctx::CaseBlock;
+			stack.push_back({ctx, i, false});
+		}
+		else if (ch == '}' && !stack.empty())
+		{
+			const Open o = stack.back();
+			stack.pop_back();
+			if (o.ctx == Ctx::CaseBlock && o.hasLabel) { drop.push_back(o.pos); drop.push_back(i); }
+		}
+		lastSig = ch;
+	}
+	for (const size_t pos : drop) src[pos] = ' ';
+}
+
 bool ParserContext::parse(const std::string& source)
 {
 	reset();
@@ -907,6 +950,7 @@ bool ParserContext::parse(const std::string& source)
 		if (depth > 0 && depth < 16)
 			withEnd += std::string(static_cast<size_t>(depth), '}') + "\n";
 	}
+	flattenCaseBlocks(withEnd);
 	buffer = yy_scan_string(withEnd.c_str(), scanner);
 	yyparse(this, scanner);
 	return !failed;
