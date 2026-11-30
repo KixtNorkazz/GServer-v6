@@ -762,7 +762,8 @@ StatementNode * ParserContext::makeGs1Command(std::string *name, std::vector<Exp
 	static const std::unordered_map<std::string, std::vector<size_t>> textArgs = {
 		{"setcharprop", {0, 1}}, {"setplayerprop", {0, 1}}, {"setani", {0, 1}}, {"setcharani", {0, 1}}, {"playersetani", {0, 1}},
 		{"showimg", {1}}, {"showimg2", {1}}, {"setimgpart", {0}}, {"sethead", {0}}, {"setbody", {0}}, {"setsword", {0}}, {"setshield", {0}},
-		{"message", {0}}, {"setstring", {1}}, {"triggeraction", {2, 3, 4, 5, 6, 7}}};
+		{"message", {0}}, {"setstring", {1}}, {"triggeraction", {2, 3, 4, 5, 6, 7}},
+		{"showtext", {3, 4, 5}}, {"showtext2", {4, 5, 6}}};
 	std::vector<size_t> positions;
 	if (nameFirst.contains(low)) positions.push_back(0);
 	if (const auto it = textArgs.find(low); it != textArgs.end()) positions.insert(positions.end(), it->second.begin(), it->second.end());

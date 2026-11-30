@@ -32,7 +32,17 @@ HEXNUM		 [a-fA-F0-9]
 %x C_COMMENT
 %s GS1ARG
 %x GS1NAME
+%x GS1TEXT
 
+%{
+static int gs1TextArg(const std::string& cmd, int idx)
+{
+	if (cmd == "setstring") return idx == 1 ? 1 : -1;
+	if (cmd == "showtext") return idx == 5 ? 1 : (idx == 3 || idx == 4 ? 0 : -1);
+	if (cmd == "showtext2") return idx == 6 ? 1 : (idx == 4 || idx == 5 ? 0 : -1);
+	return -1;
+}
+%}
 %%
 		if (yyextra->gs1Pending) { const int t = yyextra->gs1Pending; yyextra->gs1Pending = 0; if (t == ';') BEGIN(INITIAL); return t; }
 
@@ -46,6 +56,34 @@ HEXNUM		 [a-fA-F0-9]
 				else { yylval->sval = yyextra->saveString(yytext, yyleng); return T_STRCONSTANT; }
 			}
 <GS1NAME>.|\n	{ BEGIN(GS1ARG); yyless(0); }
+<GS1TEXT>[ \t]+	{ }
+<GS1TEXT>[^,;}\n \t][^;}\n]*	{
+				const int kind = gs1TextArg(yyextra->gs1Cmd, yyextra->gs1ArgIdx);
+				int n = yyleng;
+				if (kind == 0) { for (int i = 0; i < yyleng; ++i) if (yytext[i] == ',') { n = i; break; } }
+				while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t' || yytext[n - 1] == '\r')) --n;
+				std::string t(yytext, n);
+				bool raw = false, special = false;
+				for (size_t i = 0; i < t.size(); ++i)
+				{
+					const unsigned char c = static_cast<unsigned char>(t[i]);
+					if (c == '#' || c == '"' || c == '@') special = true;
+					if (!(std::isalnum(c) || c == '_' || c == '.')) raw = true;
+				}
+				BEGIN(GS1ARG);
+				if (raw && !special) { yyless(n); yylval->sval = yyextra->saveString(t.c_str(), static_cast<int>(t.size())); return T_STRCONSTANT; }
+				yyless(0);
+			}
+<GS1TEXT>.|\n	{ BEGIN(GS1ARG); yyless(0); }
+<GS1ARG>"("		{ yyextra->gs1Parens++; return '('; }
+<GS1ARG>")"		{ if (yyextra->gs1Parens > 0) yyextra->gs1Parens--; return ')'; }
+<GS1ARG>","		{
+				if (yyextra->gs1Braces == 0 && yyextra->gs1Parens == 0)
+				{
+					++yyextra->gs1ArgIdx;
+					if (gs1TextArg(yyextra->gs1Cmd, yyextra->gs1ArgIdx) >= 0) BEGIN(GS1TEXT);
+				}
+				return ','; }
 <GS1ARG>";"		{ yyextra->gs1Braces = 0; BEGIN(INITIAL); return ';'; }
 <GS1ARG>","/[ \t\r\n]*"}"	{ if (yyextra->gs1Braces == 0) return ','; }
 <GS1ARG>\n/[ \t\r]*(?i:addstring|blockagain|blockagainlocal|canbecarried|canbepulled|canbepushed|cannotbecarried|cannotbepulled|cannotbepushed|changeimgcolors|changeimgmode|changeimgpart|changeimgvis|changeimgzoom|changezoom|deletestring|destroy|disabledefmovement|disableweapons|dontblock|dontblocklocal|drawaslight|drawoverplayer|drawunderplayer|enabledefmovement|enablefeatures|enableweapons|followplayer|freezeplayer|freezeplayer2|hide|hideimg|hideimgs|hidelocal|hideplayer|hidesword|hitcompu|hitnpc|hitplayer|insertstring|join|lay|lay2|message|move|noplayerkilling|play|playersetani|playlooped|putbomb|putcomp|putexplosion|putexplosion2|putleaps|putnpc|removeitem|removestring|removetiledefs|replacestring|resetfocus|say|say2|sendtonc|sendtorc|setani|setarray|setbeltcolor|setbody|setcharani|setchargender|setcharprop|setcoatcolor|setcoloreffect|seteffect|seteffectmode|setfocus|setgif|sethead|setimg|setimgpart|setlevel|setlevel2|setmap|setminimap|setplayerdir|setplayerprop|setshape|setshape2|setshield|setshoecolor|setskincolor|setsleevecolor|setstring|setsword|settimer|setzoomeffect|shootarrow|shootball|shootfireball|shootfireblast|shootnuke|show|showani|showani2|showcharacter|showimg|showimg2|showlocal|showpoly|showpoly2|showstats|showtext|showtext2|sleep|stopmidi|stopsound|takeplayercarry|takeplayerhorse|throwcarry|timereverywhere|toinventory|tokenize|toweapons|triggeraction|unfreezeplayer)[ \t\r;]	{
@@ -184,15 +222,16 @@ HEXNUM		 [a-fA-F0-9]
 				const char *c = std::strchr(yytext, ','); const char *v = c + 1; while (*v == ' ' || *v == '\t') ++v;
 				std::string low(v); for (auto& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 				bool path = false; for (const char *pf : {"this.", "temp.", "player.", "client.", "clientr.", "server.", "serverr.", "params"}) path = path || low.rfind(pf, 0) == 0;
-				if (path) { int n = 0; while (n < yyleng && yytext[n] != ' ' && yytext[n] != '\t') ++n; yyless(n); yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; BEGIN(GS1ARG); return T_GS1CMD; }
+				if (path) { int n = 0; while (n < yyleng && yytext[n] != ' ' && yytext[n] != '\t') ++n; yyless(n); yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; yyextra->gs1Cmd.clear(); BEGIN(GS1ARG); return T_GS1CMD; }
 				yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1PROPCMD; }
 (?i:strequals|strcontains|startswith)[ \t]*"("[ \t]*#[A-Za-z][A-Za-z0-9]*[ \t]*,[ \t]*("/"[^(),;"#\[\]@+*/=<>\n \t]+([ \t]+[^(),;"#\[\]@+*/=<>\n \t]+)*|[^(),;"#\[\]@+*/=<>\n \t]+([ \t]+[^(),;"#\[\]@+*/=<>\n \t]+)+)[ \t]*")"	{
 				yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1STRCMP; }
 (?i:addtiledef2?)[ \t]+[^;\n(][^;\n]*	{yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1RAWCMD;}
 (?i:addstring|changeimgcolors|changeimgmode|changeimgpart|changeimgvis|changeimgzoom|changezoom|deletestring|freezeplayer|hideimg|hideimgs|hitcompu|hitnpc|hitplayer|insertstring|join|lay|loadmap|lay2|message|move|play|playersetani|playlooped|putbomb|putcomp|putexplosion|putexplosion2|putleaps|putnpc|removeitem|removestring|replacestring|say|say2|sendtonc|sendtorc|setani|setarray|setbeltcolor|setbody|setcharani|setchargender|setcharprop|setcoatcolor|setcoloreffect|seteffect|seteffectmode|setfocus|setgif|sethead|setimg|setimgpart|setlevel|setlevel2|setmap|setminimap|setplayerdir|setplayerprop|setshape|setshape2|setshield|setshoecolor|setskincolor|setsleevecolor|setstring|setsword|settimer|setzoomeffect|shootarrow|shootball|shootfireball|shootfireblast|shootnuke|showani|showani2|showimg|showimg2|showpoly|showpoly2|showstats|showtext|showtext2|sleep|stopsound|timereverywhere|tokenize|toweapons|triggeraction)[ \t]+/[A-Za-z0-9_"'.\-#,] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; { std::string w(yytext, n); for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 	static const std::unordered_set<std::string> nameFirst = {"join", "loadmap", "play", "playersetani", "playlooped", "setani", "setcharani", "setgif", "setimg", "setlevel", "setlevel2", "showani"};
+	yyextra->gs1Cmd = w; yyextra->gs1ArgIdx = 0; yyextra->gs1Parens = 0;
 	if (nameFirst.contains(w)) BEGIN(GS1NAME); else BEGIN(GS1ARG); } return T_GS1CMD;}
-(?i:blockagain|blockagainlocal|removetiledefs|canbecarried|canbepulled|canbepushed|cannotbecarried|cannotbepulled|cannotbepushed|destroy|disabledefmovement|disableweapons|dontblock|dontblocklocal|drawaslight|drawoverplayer|drawunderplayer|enabledefmovement|enablefeatures|enableweapons|followplayer|freezeplayer2|hide|hidelocal|hideplayer|hidesword|noplayerkilling|resetfocus|show|showcharacter|showlocal|showstats|stopmidi|stopsound|takeplayercarry|takeplayerhorse|throwcarry|toinventory|unfreezeplayer)[ \t]*/[ \t\r\n]*[;}] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; BEGIN(GS1ARG); return T_GS1CMD0;}
+(?i:blockagain|blockagainlocal|removetiledefs|canbecarried|canbepulled|canbepushed|cannotbecarried|cannotbepulled|cannotbepushed|destroy|disabledefmovement|disableweapons|dontblock|dontblocklocal|drawaslight|drawoverplayer|drawunderplayer|enabledefmovement|enablefeatures|enableweapons|followplayer|freezeplayer2|hide|hidelocal|hideplayer|hidesword|noplayerkilling|resetfocus|show|showcharacter|showlocal|showstats|stopmidi|stopsound|takeplayercarry|takeplayerhorse|throwcarry|toinventory|unfreezeplayer)[ \t]*/[ \t\r\n]*[;}] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; yyextra->gs1Cmd.clear(); BEGIN(GS1ARG); return T_GS1CMD0;}
 
 0x{HEXNUM}+			{yyextra->lastWasNumber = true; yylval->ival = std::stoul(yytext, nullptr, 16); return T_INT;}
 {DIGIT}*\.{DIGIT}+	{yyextra->lastWasNumber = true; yylval->sval = yyextra->saveString(yytext, yyleng); return T_FLOAT;}

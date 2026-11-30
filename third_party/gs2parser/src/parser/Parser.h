@@ -70,6 +70,9 @@ class ParserContext
 		int lineNumber;
 		int gs1Braces = 0;
 		bool lastWasNumber = false;
+		std::string gs1Cmd;
+		int gs1ArgIdx = 0;
+		int gs1Parens = 0;
 		int gs1Pending = 0;
 		int columnNumber;
 
