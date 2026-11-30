@@ -41,6 +41,8 @@ static int gs1TextArg(const std::string& cmd, int idx)
 	if (cmd == "showtext") return idx == 5 ? 1 : (idx == 3 || idx == 4 ? 0 : -1);
 	if (cmd == "showtext2") return idx == 6 ? 1 : (idx == 4 || idx == 5 ? 0 : -1);
 	if (cmd == "replaceani") return idx == 1 ? 1 : -1;
+	if (cmd == "wraptext2") return idx == 3 ? 1 : (idx == 2 ? 0 : -1);
+	if (cmd == "wraptext") return idx == 2 ? 1 : (idx == 1 ? 0 : -1);
 	return -1;
 }
 static bool gs1TextIsExpr(const char *yt, int len)
@@ -100,6 +102,7 @@ static bool gs1TextIsExpr(const char *yt, int len)
 					if (!(std::isalnum(c) || c == '_' || c == '.')) raw = true;
 				}
 				BEGIN(GS1ARG);
+				if (!t.empty() && t[0] == '@') { raw = true; special = false; }
 				if (raw && !special) { yyless(n); yylval->sval = yyextra->saveString(t.c_str(), static_cast<int>(t.size())); return T_STRCONSTANT; }
 				yyless(0);
 			}
@@ -343,7 +346,7 @@ static bool gs1TextIsExpr(const char *yt, int len)
 				}
 				yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1STRCMP; }
 (?i:addtiledef2?)[ \t]+[^;\n(][^;\n]*	{yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1RAWCMD;}
-(?i:addstring|attachplayertoobj|changeimgcolors|changeimgmode|changeimgpart|changeimgvis|changeimgzoom|changezoom|deletestring|freezeplayer|hideimg|hideimgs|hitcompu|hitnpc|hitplayer|insertstring|join|lay|loadmap|lay2|message|move|play|playersetani|playlooped|putbomb|putcomp|putexplosion|putexplosion2|puthorse|putleaps|putnpc|removeitem|removestring|replaceani|replacestring|say|say2|sendtonc|sendtorc|setani|setarray|setbeltcolor|setbody|setcharani|setchargender|setcharprop|setcoatcolor|setcoloreffect|seteffect|seteffectmode|setfocus|setgif|setgifpart|sethead|setimg|setimgpart|setlevel|setlevel2|setmap|setminimap|setplayerdir|setplayerprop|setshape|setshape2|setshield|setshoecolor|setskincolor|setsleevecolor|setstring|setsword|settimer|setzoomeffect|shootarrow|shootball|shootfireball|shootfireblast|shootnuke|showani|showani2|showimg|showimg2|showpoly|showpoly2|showstats|showtext|showtext2|sleep|stopsound|timereverywhere|tokenize|toweapons|triggeraction)[ \t]+/[A-Za-z0-9_"'.\-#,] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; { std::string w(yytext, n); for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+(?i:addstring|attachplayertoobj|changeimgcolors|changeimgmode|changeimgpart|changeimgvis|changeimgzoom|changezoom|deletestring|enablefeatures|freezeplayer|hideimg|hideimgs|hideplayer|hitcompu|hitnpc|hitplayer|insertstring|join|lay|lay2|loadmap|message|move|play|playersetani|playlooped|putbomb|putcomp|putexplosion|putexplosion2|puthorse|putleaps|putnpc|removeitem|removestring|replaceani|replacestring|say|say2|sendtonc|sendtorc|setani|setarray|setbeltcolor|setbody|setcharani|setchargender|setcharprop|setcoatcolor|setcoloreffect|seteffect|seteffectmode|setfocus|setgif|setgifpart|sethead|setimg|setimgpart|setlevel|setlevel2|setmap|setminimap|setplayerdir|setplayerprop|setshape|setshape2|setshield|setshoecolor|setskincolor|setsleevecolor|setstring|setsword|settimer|setzoomeffect|shootarrow|shootball|shootfireball|shootfireblast|shootnuke|showani|showani2|showimg|showimg2|showpoly|showpoly2|showstats|showtext|showtext2|sleep|stopsound|timereverywhere|tokenize|toweapons|triggeraction|wraptext|wraptext2)[ \t]+/[A-Za-z0-9_"'.\-#,] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; { std::string w(yytext, n); for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 	static const std::unordered_set<std::string> nameFirst = {"join", "loadmap", "play", "playersetani", "playlooped", "puthorse", "replaceani", "setani", "setcharani", "setgif", "setimg", "setlevel", "setlevel2", "showani"};
 	yyextra->gs1Cmd = w; yyextra->gs1ArgIdx = 0; yyextra->gs1Parens = 0;
 	if (nameFirst.contains(w)) BEGIN(GS1NAME); else BEGIN(GS1ARG); } return T_GS1CMD;}
