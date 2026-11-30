@@ -500,11 +500,13 @@ ExpressionNode * ParserContext::makeGs1StrCompare(std::string *raw)
 		while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back();
 		return s;
 	};
-	const std::string code = trim(t.substr(open + 1, comma - open - 1));
-	const std::string text = trim(t.substr(comma + 1, close - comma - 1));
-	auto *list = new std::vector<ExpressionNode *>{
-		alloc<ExpressionIdentifierNode>(saveString(code.c_str(), static_cast<int>(code.size()))),
-		alloc<ExpressionStringConstNode>(saveString(text.c_str(), static_cast<int>(text.size())))};
+	const std::string first = trim(t.substr(open + 1, comma - open - 1));
+	const std::string second = trim(t.substr(comma + 1, close - comma - 1));
+	auto arg = [&](const std::string& x) -> ExpressionNode * {
+		if (!x.empty() && x[0] == '#') return alloc<ExpressionIdentifierNode>(saveString(x.c_str(), static_cast<int>(x.size())));
+		return alloc<ExpressionStringConstNode>(saveString(x.c_str(), static_cast<int>(x.size())));
+	};
+	auto *list = new std::vector<ExpressionNode *>{arg(first), arg(second)};
 	auto call = alloc<ExpressionFnCallNode>(alloc<ExpressionIdentifierNode>(saveString(name.c_str(), static_cast<int>(name.size()))), nullptr, list);
 	return alloc<ExpressionPostfixNode>(call);
 }

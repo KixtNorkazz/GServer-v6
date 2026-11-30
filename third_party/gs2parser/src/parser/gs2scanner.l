@@ -301,7 +301,46 @@ static bool gs1TextIsExpr(const char *yt, int len)
 				bool path = false; for (const char *pf : {"this.", "temp.", "player.", "client.", "clientr.", "server.", "serverr.", "params"}) path = path || low.rfind(pf, 0) == 0;
 				if (path) { int n = 0; while (n < yyleng && yytext[n] != ' ' && yytext[n] != '\t') ++n; yyless(n); yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; yyextra->gs1Cmd.clear(); BEGIN(GS1ARG); return T_GS1CMD; }
 				yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1PROPCMD; }
-(?i:strequals|strcontains|startswith)[ \t]*"("[ \t]*#[A-Za-z][A-Za-z0-9]*[ \t]*,[ \t]*("/"[^(),;"#\[\]@+*/=<>\n \t]+([ \t]+[^(),;"#\[\]@+*/=<>\n \t]+)*|[^(),;"#\[\]@+*/=<>\n \t]+([ \t]+[^(),;"#\[\]@+*/=<>\n \t]+)+)[ \t]*")"	{
+(?i:setcharprop|setplayerprop)[ \t]*#[A-Za-z0-9]+(\([0-9]+\))?[ \t]*,[^;\n]*/";"	{
+				int n = 0; while (n < yyleng && std::isalpha(static_cast<unsigned char>(yytext[n]))) ++n;
+				const char *c = std::strchr(yytext, ','); std::string v(c + 1);
+				while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.erase(v.begin());
+				while (!v.empty() && (v.back() == ' ' || v.back() == '\t' || v.back() == '\r')) v.pop_back();
+				bool raw = false;
+				if (!v.empty() && v[0] != '#')
+				{
+					std::string low(v); for (auto& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+					bool path = false; for (const char *pf : {"this.", "temp.", "player.", "client.", "clientr.", "server.", "serverr.", "params"}) path = path || low.rfind(pf, 0) == 0;
+					const bool wholeString = v.size() >= 2 && v.front() == '"' && v.back() == '"' && v.find('"', 1) == v.size() - 1;
+					if (!path && !wholeString)
+					{
+						if (v.find_first_of(" \t\"?'!:~") != std::string::npos || v.find("..") != std::string::npos || v.front() == '*' || v.back() == '*') raw = true;
+						const auto dot = low.rfind('.');
+						if (!raw && low.find('-') != std::string::npos && dot != std::string::npos && dot + 1 < low.size())
+						{
+							static const std::unordered_set<std::string> known = {"png", "gif", "mng", "gani", "wav", "mp3", "ogg", "jpg", "nw", "gmap", "txt"};
+							bool letters = true; for (size_t q = dot + 1; q < low.size(); ++q) if (!std::isalpha(static_cast<unsigned char>(low[q]))) letters = false;
+							if (letters && !known.contains(low.substr(dot + 1))) raw = true;
+						}
+					}
+				}
+				if (raw) { yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1PROPCMD; }
+				std::string w(yytext, n); for (auto& ch : w) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+				yyless(n); yylval->sval = yyextra->saveString(yytext, n);
+				yyextra->gs1Braces = 0; yyextra->gs1Cmd = w; yyextra->gs1ArgIdx = 0; yyextra->gs1Parens = 0; BEGIN(GS1ARG); return T_GS1CMD; }
+(?i:strequals|strcontains|startswith)[ \t]*"("[ \t]*(#[A-Za-z][A-Za-z0-9]*[ \t]*,[ \t]*"/"?[^(),;"#@+/=<>\n \t]+([ \t]+[^(),;"#@+/=<>\n \t]+)*|"/"?[^(),;"#@+/=<>\n \t]+([ \t]+[^(),;"#@+/=<>\n \t]+)*[ \t]*,[ \t]*#[A-Za-z][A-Za-z0-9]*)[ \t]*")"	{
+				const char *o = std::strchr(yytext, '('); const char *cm = std::strchr(o, ','); const char *cl = std::strrchr(yytext, ')');
+				auto trimv = [](std::string x) { while (!x.empty() && (x.front() == ' ' || x.front() == '\t')) x.erase(x.begin()); while (!x.empty() && (x.back() == ' ' || x.back() == '\t')) x.pop_back(); return x; };
+				std::string a = trimv(std::string(o + 1, cm)), b = trimv(std::string(cm + 1, cl));
+				const std::string text = a.size() && a[0] == '#' ? b : a;
+				bool plain = true; for (const char ch : text) if (!(std::isalnum(static_cast<unsigned char>(ch)) || ch == '_')) plain = false;
+				std::string low(text); for (auto& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+				bool path = false; for (const char *pf : {"this.", "temp.", "player.", "client.", "clientr.", "server.", "serverr.", "params"}) path = path || low.rfind(pf, 0) == 0;
+				if (plain || path)
+				{
+					int n = 0; while (n < yyleng && std::isalpha(static_cast<unsigned char>(yytext[n]))) ++n;
+					yyless(n); yylval->sval = yyextra->saveString(yytext, n); return T_IDENTIFIER;
+				}
 				yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1STRCMP; }
 (?i:addtiledef2?)[ \t]+[^;\n(][^;\n]*	{yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1RAWCMD;}
 (?i:addstring|attachplayertoobj|changeimgcolors|changeimgmode|changeimgpart|changeimgvis|changeimgzoom|changezoom|deletestring|freezeplayer|hideimg|hideimgs|hitcompu|hitnpc|hitplayer|insertstring|join|lay|loadmap|lay2|message|move|play|playersetani|playlooped|putbomb|putcomp|putexplosion|putexplosion2|puthorse|putleaps|putnpc|removeitem|removestring|replaceani|replacestring|say|say2|sendtonc|sendtorc|setani|setarray|setbeltcolor|setbody|setcharani|setchargender|setcharprop|setcoatcolor|setcoloreffect|seteffect|seteffectmode|setfocus|setgif|setgifpart|sethead|setimg|setimgpart|setlevel|setlevel2|setmap|setminimap|setplayerdir|setplayerprop|setshape|setshape2|setshield|setshoecolor|setskincolor|setsleevecolor|setstring|setsword|settimer|setzoomeffect|shootarrow|shootball|shootfireball|shootfireblast|shootnuke|showani|showani2|showimg|showimg2|showpoly|showpoly2|showstats|showtext|showtext2|sleep|stopsound|timereverywhere|tokenize|toweapons|triggeraction)[ \t]+/[A-Za-z0-9_"'.\-#,] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; { std::string w(yytext, n); for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
