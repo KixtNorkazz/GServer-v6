@@ -441,6 +441,22 @@ StatementNode * ParserContext::makeGs1TextCommand(std::string *raw)
 	const auto first = rest.find_first_not_of(" \t\r\n");
 	rest = first == std::string::npos ? std::string{} : rest.substr(first);
 	while (!rest.empty() && (rest.back() == ' ' || rest.back() == '\t' || rest.back() == '\r' || rest.back() == '\n')) rest.pop_back();
+	{
+		std::string flat;
+		for (size_t k = 0; k < rest.size(); ++k)
+		{
+			if (rest[k] == '\n' || rest[k] == '\r')
+			{
+				while (!flat.empty() && (flat.back() == ' ' || flat.back() == '\t')) flat.pop_back();
+				while (k + 1 < rest.size() && (rest[k + 1] == '\n' || rest[k + 1] == '\r' || rest[k + 1] == ' ' || rest[k + 1] == '\t')) ++k;
+				const bool afterBreak = flat.size() >= 2 && (flat.compare(flat.size() - 2, 2, "#b") == 0 || flat.compare(flat.size() - 2, 2, "#B") == 0);
+				if (!afterBreak && !flat.empty()) flat += ' ';
+				continue;
+			}
+			flat += rest[k];
+		}
+		rest = flat;
+	}
 	ExpressionNode *arg = nullptr;
 	static const char *prefixes[] = {"this.", "temp.", "player.", "client.", "clientr.", "server.", "serverr.", "params"};
 	bool isPath = !rest.empty() && std::all_of(rest.begin(), rest.end(), [](char ch) { return std::isalnum(static_cast<unsigned char>(ch)) || ch == '_' || ch == '.'; });
@@ -812,6 +828,7 @@ StatementNode * ParserContext::makeGs1Command(std::string *name, std::vector<Exp
 		}
 	}
 	if (low == "setgif") *name = "setimg";
+	if (low == "setgifpart") *name = "setimgpart";
 
 	if (low == "setstring" && list->size() >= 2 && ((*list)[0]->NodeType() == ExpressionPostfixNode::NodeName || (*list)[0]->NodeType() == ExpressionIdentifierNode::NodeName))
 	{
