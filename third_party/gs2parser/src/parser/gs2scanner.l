@@ -40,7 +40,36 @@ static int gs1TextArg(const std::string& cmd, int idx)
 	if (cmd == "setstring") return idx == 1 ? 1 : -1;
 	if (cmd == "showtext") return idx == 5 ? 1 : (idx == 3 || idx == 4 ? 0 : -1);
 	if (cmd == "showtext2") return idx == 6 ? 1 : (idx == 4 || idx == 5 ? 0 : -1);
+	if (cmd == "replaceani") return idx == 1 ? 1 : -1;
 	return -1;
+}
+static bool gs1TextIsExpr(const char *yt, int len)
+{
+	int i = 0;
+	while (i < len && (std::isalnum(static_cast<unsigned char>(yt[i])) || yt[i] == '_')) ++i;
+	while (i < len && std::isspace(static_cast<unsigned char>(yt[i]))) ++i;
+	int e = len;
+	while (e > i && std::isspace(static_cast<unsigned char>(yt[e - 1]))) --e;
+	const std::string t(yt + i, static_cast<size_t>(e - i));
+	if (t.empty()) return false;
+	auto wholeString = [](const std::string& x) {
+		if (x.size() < 2 || x.front() != '"' || x.back() != '"') return false;
+		for (size_t k = 1; k + 1 < x.size(); ++k) { if (x[k] == '\\') { ++k; continue; } if (x[k] == '"') return false; }
+		return true;
+	};
+	if (wholeString(t)) return true;
+	if (t.front() == '(' && t.back() == ')')
+	{
+		std::string in = t.substr(1, t.size() - 2);
+		while (!in.empty() && std::isspace(static_cast<unsigned char>(in.front()))) in.erase(in.begin());
+		while (!in.empty() && std::isspace(static_cast<unsigned char>(in.back()))) in.pop_back();
+		if (wholeString(in) || in.find('@') != std::string::npos) return true;
+		for (const char *pf : {"this.", "temp.", "player.", "client.", "clientr.", "server.", "serverr.", "params"}) if (in.rfind(pf, 0) == 0) return true;
+	}
+	if (t[0] != '-') return false;
+	bool num = true;
+	for (size_t k = 1; k < t.size(); ++k) if (!(std::isdigit(static_cast<unsigned char>(t[k])) || t[k] == '.')) num = false;
+	return num && t != "-" && t.find_first_of("0123456789") != std::string::npos;
 }
 %}
 %%
@@ -212,10 +241,58 @@ static int gs1TextArg(const std::string& cmd, int idx)
 <C_COMMENT>\n		{ yyextra->lineNumber++;yyextra->columnNumber = 0; }
 <C_COMMENT>.		{ }
 
-(?i:message|say2)[ \t\r\n]+([^;(\"=!<>+/%&|@\-\. \t\r\n}][^;}]*)?/"}"	{
+(?i:message|say2)[ \t\r\n]+([^;+%&|@ \t\r\n}][^;}]*)?/"}"	{
+				{
+					int n = 0; while (n < yyleng && (std::isalnum(static_cast<unsigned char>(yytext[n])) || yytext[n] == '_')) ++n;
+					int j = n; while (j < yyleng && std::isspace(static_cast<unsigned char>(yytext[j]))) ++j;
+					const char *base = YY_CURRENT_BUFFER_LVALUE->yy_ch_buf;
+					const bool afterDot = yytext > base && yytext[-1] == '.';
+					auto starts = [&](const char *op) { const size_t l = std::strlen(op); return j + static_cast<int>(l) <= yyleng && std::strncmp(yytext + j, op, l) == 0; };
+					const bool oper = starts("==") || starts("!=") || starts("<=") || starts(">=") || ((starts("+=") || starts("-=") || starts("*=") || starts("/=")) && j + 2 < yyleng && (std::isspace(static_cast<unsigned char>(yytext[j + 2])) || std::isdigit(static_cast<unsigned char>(yytext[j + 2]))))
+						|| (j < yyleng && yytext[j] == '=')
+						|| ((starts("<") || starts(">")) && j + 1 < yyleng && (yytext[j + 1] == ' ' || std::isalnum(static_cast<unsigned char>(yytext[j + 1]))));
+					if (afterDot || oper)
+					{
+						yyless(n);
+						yylval->sval = yyextra->saveString(yytext, n);
+						return T_IDENTIFIER;
+					}
+				}
+				if (gs1TextIsExpr(yytext, yyleng))
+				{
+					int n = 0; while (n < yyleng && (std::isalnum(static_cast<unsigned char>(yytext[n])) || yytext[n] == '_')) ++n;
+					yyless(n);
+					std::string w(yytext, n); for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+					yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; yyextra->gs1Cmd = w; yyextra->gs1ArgIdx = 0; yyextra->gs1Parens = 0;
+					BEGIN(GS1ARG); return T_GS1CMD;
+				}
 				for (int i = 0; i < yyleng; ++i) if (yytext[i] == '\n') yyextra->lineNumber++;
 				yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1TEXTEND; }
-(?i:message|say2)[ \t\r\n]+([^;(\"=!<>+/%&|@\-\. \t\r\n}][^;}]*)?/";"	{
+(?i:message|say2)[ \t\r\n]+([^;+%&|@ \t\r\n}][^;}]*)?/";"	{
+				{
+					int n = 0; while (n < yyleng && (std::isalnum(static_cast<unsigned char>(yytext[n])) || yytext[n] == '_')) ++n;
+					int j = n; while (j < yyleng && std::isspace(static_cast<unsigned char>(yytext[j]))) ++j;
+					const char *base = YY_CURRENT_BUFFER_LVALUE->yy_ch_buf;
+					const bool afterDot = yytext > base && yytext[-1] == '.';
+					auto starts = [&](const char *op) { const size_t l = std::strlen(op); return j + static_cast<int>(l) <= yyleng && std::strncmp(yytext + j, op, l) == 0; };
+					const bool oper = starts("==") || starts("!=") || starts("<=") || starts(">=") || ((starts("+=") || starts("-=") || starts("*=") || starts("/=")) && j + 2 < yyleng && (std::isspace(static_cast<unsigned char>(yytext[j + 2])) || std::isdigit(static_cast<unsigned char>(yytext[j + 2]))))
+						|| (j < yyleng && yytext[j] == '=')
+						|| ((starts("<") || starts(">")) && j + 1 < yyleng && (yytext[j + 1] == ' ' || std::isalnum(static_cast<unsigned char>(yytext[j + 1]))));
+					if (afterDot || oper)
+					{
+						yyless(n);
+						yylval->sval = yyextra->saveString(yytext, n);
+						return T_IDENTIFIER;
+					}
+				}
+				if (gs1TextIsExpr(yytext, yyleng))
+				{
+					int n = 0; while (n < yyleng && (std::isalnum(static_cast<unsigned char>(yytext[n])) || yytext[n] == '_')) ++n;
+					yyless(n);
+					std::string w(yytext, n); for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+					yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; yyextra->gs1Cmd = w; yyextra->gs1ArgIdx = 0; yyextra->gs1Parens = 0;
+					BEGIN(GS1ARG); return T_GS1CMD;
+				}
 				for (int i = 0; i < yyleng; ++i) if (yytext[i] == '\n') yyextra->lineNumber++;
 				yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1TEXTCMD; }
 (?i:setcharprop|setplayerprop)[ \t]+#[A-Za-z0-9]+(\([0-9]+\))?[ \t]*,[ \t]*([^;"#(){}\[\]@+*/=<>\n \t]+([ \t]+[^;"#{}\[\]@+*/=<>\n \t]+)+|[^;"#(){}\[\]@+*/=<>\n \t,]*[?'!:][^;"#(){}\[\]@+*/=<>\n \t,]*)/[ \t]*";"	{
@@ -227,8 +304,8 @@ static int gs1TextArg(const std::string& cmd, int idx)
 (?i:strequals|strcontains|startswith)[ \t]*"("[ \t]*#[A-Za-z][A-Za-z0-9]*[ \t]*,[ \t]*("/"[^(),;"#\[\]@+*/=<>\n \t]+([ \t]+[^(),;"#\[\]@+*/=<>\n \t]+)*|[^(),;"#\[\]@+*/=<>\n \t]+([ \t]+[^(),;"#\[\]@+*/=<>\n \t]+)+)[ \t]*")"	{
 				yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1STRCMP; }
 (?i:addtiledef2?)[ \t]+[^;\n(][^;\n]*	{yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1RAWCMD;}
-(?i:addstring|attachplayertoobj|changeimgcolors|changeimgmode|changeimgpart|changeimgvis|changeimgzoom|changezoom|deletestring|freezeplayer|hideimg|hideimgs|hitcompu|hitnpc|hitplayer|insertstring|join|lay|loadmap|lay2|message|move|play|playersetani|playlooped|putbomb|putcomp|putexplosion|putexplosion2|puthorse|putleaps|putnpc|removeitem|removestring|replacestring|say|say2|sendtonc|sendtorc|setani|setarray|setbeltcolor|setbody|setcharani|setchargender|setcharprop|setcoatcolor|setcoloreffect|seteffect|seteffectmode|setfocus|setgif|sethead|setimg|setimgpart|setlevel|setlevel2|setmap|setminimap|setplayerdir|setplayerprop|setshape|setshape2|setshield|setshoecolor|setskincolor|setsleevecolor|setstring|setsword|settimer|setzoomeffect|shootarrow|shootball|shootfireball|shootfireblast|shootnuke|showani|showani2|showimg|showimg2|showpoly|showpoly2|showstats|showtext|showtext2|sleep|stopsound|timereverywhere|tokenize|toweapons|triggeraction)[ \t]+/[A-Za-z0-9_"'.\-#,] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; { std::string w(yytext, n); for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-	static const std::unordered_set<std::string> nameFirst = {"join", "loadmap", "play", "playersetani", "playlooped", "puthorse", "setani", "setcharani", "setgif", "setimg", "setlevel", "setlevel2", "showani"};
+(?i:addstring|attachplayertoobj|changeimgcolors|changeimgmode|changeimgpart|changeimgvis|changeimgzoom|changezoom|deletestring|freezeplayer|hideimg|hideimgs|hitcompu|hitnpc|hitplayer|insertstring|join|lay|loadmap|lay2|message|move|play|playersetani|playlooped|putbomb|putcomp|putexplosion|putexplosion2|puthorse|putleaps|putnpc|removeitem|removestring|replaceani|replacestring|say|say2|sendtonc|sendtorc|setani|setarray|setbeltcolor|setbody|setcharani|setchargender|setcharprop|setcoatcolor|setcoloreffect|seteffect|seteffectmode|setfocus|setgif|setgifpart|sethead|setimg|setimgpart|setlevel|setlevel2|setmap|setminimap|setplayerdir|setplayerprop|setshape|setshape2|setshield|setshoecolor|setskincolor|setsleevecolor|setstring|setsword|settimer|setzoomeffect|shootarrow|shootball|shootfireball|shootfireblast|shootnuke|showani|showani2|showimg|showimg2|showpoly|showpoly2|showstats|showtext|showtext2|sleep|stopsound|timereverywhere|tokenize|toweapons|triggeraction)[ \t]+/[A-Za-z0-9_"'.\-#,] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; { std::string w(yytext, n); for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+	static const std::unordered_set<std::string> nameFirst = {"join", "loadmap", "play", "playersetani", "playlooped", "puthorse", "replaceani", "setani", "setcharani", "setgif", "setimg", "setlevel", "setlevel2", "showani"};
 	yyextra->gs1Cmd = w; yyextra->gs1ArgIdx = 0; yyextra->gs1Parens = 0;
 	if (nameFirst.contains(w)) BEGIN(GS1NAME); else BEGIN(GS1ARG); } return T_GS1CMD;}
 (?i:blockagain|blockagainlocal|removetiledefs|canbecarried|canbepulled|canbepushed|cannotbecarried|cannotbepulled|cannotbepushed|destroy|disabledefmovement|disableweapons|dontblock|dontblocklocal|drawaslight|drawoverplayer|drawunderplayer|enabledefmovement|enablefeatures|enableweapons|followplayer|freezeplayer2|hide|hidelocal|hideplayer|hidesword|noplayerkilling|resetfocus|show|showcharacter|showlocal|showstats|stopmidi|stopsound|takeplayercarry|takeplayerhorse|throwcarry|toinventory|unfreezeplayer)[ \t]*/[ \t\r\n]*[;}] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; yyextra->gs1Cmd.clear(); BEGIN(GS1ARG); return T_GS1CMD0;}

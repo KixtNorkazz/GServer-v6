@@ -763,7 +763,7 @@ StatementNode * ParserContext::makeGs1Command(std::string *name, std::vector<Exp
 		{"setcharprop", {0, 1}}, {"setplayerprop", {0, 1}}, {"setani", {0, 1}}, {"setcharani", {0, 1}}, {"playersetani", {0, 1}},
 		{"showimg", {1}}, {"showimg2", {1}}, {"setimgpart", {0}}, {"sethead", {0}}, {"setbody", {0}}, {"setsword", {0}}, {"setshield", {0}},
 		{"message", {0}}, {"setstring", {1}}, {"triggeraction", {2, 3, 4, 5, 6, 7}},
-		{"showtext", {3, 4, 5}}, {"showtext2", {4, 5, 6}}};
+		{"showtext", {3, 4, 5}}, {"showtext2", {4, 5, 6}}, {"replaceani", {0, 1}}};
 	std::vector<size_t> positions;
 	if (nameFirst.contains(low)) positions.push_back(0);
 	if (const auto it = textArgs.find(low); it != textArgs.end()) positions.insert(positions.end(), it->second.begin(), it->second.end());
@@ -927,7 +927,7 @@ bool ParserContext::parse(const std::string& source)
 					while (j < source.size() && std::isspace(static_cast<unsigned char>(source[j]))) ++j;
 					size_t semi = source.find_first_of(";}", j);
 					if (semi != std::string::npos && source[semi] == '}') --semi;
-					if (j < source.size() && semi != std::string::npos && std::string_view(";(\"=!<>+/%&|@-.").find(source[j]) == std::string_view::npos)
+					if (j < source.size() && semi != std::string::npos && std::string_view(";+%&|@}").find(source[j]) == std::string_view::npos)
 					{
 						i = semi;
 						continue;
