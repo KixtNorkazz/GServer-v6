@@ -54,7 +54,7 @@ typedef void* yyscan_t;
 %token<sval> T_FLOAT
 %token<sval> T_IDENTIFIER
 %token<sval> T_STRCONSTANT
-%token<sval> T_GS1CMD T_GS1CMD0 T_GS1RAWCMD T_GS1TEXTCMD T_GS1PROPCMD T_GS1STRCMP
+%token<sval> T_GS1CMD T_GS1CMD0 T_GS1RAWCMD T_GS1TEXTCMD T_GS1TEXTEND T_GS1PROPCMD T_GS1STRCMP
 %token<cval> '@'
 %token '.' ',' ':' ';' '|'
 %token '(' ')'
@@ -232,6 +232,7 @@ stmt_gs1cmd:
 	| T_GS1CMD0 ';'				{ $$ = parser->makeGs1Command($1, nullptr); }
 	| T_GS1RAWCMD ';'			{ $$ = parser->makeGs1RawCommand($1); }
 	| T_GS1TEXTCMD ';'			{ $$ = parser->makeGs1TextCommand($1); }
+	| T_GS1TEXTEND				{ $$ = parser->makeGs1TextCommand($1); }
 	| T_GS1PROPCMD ';'			{ $$ = parser->makeGs1PropCommand($1); }
 	;
 

@@ -924,7 +924,8 @@ bool ParserContext::parse(const std::string& source)
 				if (w > 0 && j < source.size() && std::isspace(static_cast<unsigned char>(source[j])))
 				{
 					while (j < source.size() && std::isspace(static_cast<unsigned char>(source[j]))) ++j;
-					const size_t semi = source.find(';', j);
+					size_t semi = source.find_first_of(";}", j);
+					if (semi != std::string::npos && source[semi] == '}') --semi;
 					if (j < source.size() && semi != std::string::npos && std::string_view(";(\"=!<>+/%&|@-.").find(source[j]) == std::string_view::npos)
 					{
 						i = semi;

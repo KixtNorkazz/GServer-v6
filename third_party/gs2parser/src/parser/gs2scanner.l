@@ -174,10 +174,13 @@ HEXNUM		 [a-fA-F0-9]
 <C_COMMENT>\n		{ yyextra->lineNumber++;yyextra->columnNumber = 0; }
 <C_COMMENT>.		{ }
 
-(?i:message|say2)[ \t\r\n]+([^;(\"=!<>+/%&|@\-\. \t\r\n][^;]*)?/";"	{
+(?i:message|say2)[ \t\r\n]+([^;(\"=!<>+/%&|@\-\. \t\r\n}][^;}]*)?/"}"	{
+				for (int i = 0; i < yyleng; ++i) if (yytext[i] == '\n') yyextra->lineNumber++;
+				yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1TEXTEND; }
+(?i:message|say2)[ \t\r\n]+([^;(\"=!<>+/%&|@\-\. \t\r\n}][^;}]*)?/";"	{
 				for (int i = 0; i < yyleng; ++i) if (yytext[i] == '\n') yyextra->lineNumber++;
 				yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1TEXTCMD; }
-(?i:setcharprop|setplayerprop)[ \t]+#[A-Za-z0-9]+(\([0-9]+\))?[ \t]*,[ \t]*([^;"#(){}\[\]@+*/=<>\n \t]+([ \t]+[^;"#(){}\[\]@+*/=<>\n \t]+)+|[^;"#(){}\[\]@+*/=<>\n \t,]*[?'!:][^;"#(){}\[\]@+*/=<>\n \t,]*)/[ \t]*";"	{
+(?i:setcharprop|setplayerprop)[ \t]+#[A-Za-z0-9]+(\([0-9]+\))?[ \t]*,[ \t]*([^;"#(){}\[\]@+*/=<>\n \t]+([ \t]+[^;"#{}\[\]@+*/=<>\n \t]+)+|[^;"#(){}\[\]@+*/=<>\n \t,]*[?'!:][^;"#(){}\[\]@+*/=<>\n \t,]*)/[ \t]*";"	{
 				const char *c = std::strchr(yytext, ','); const char *v = c + 1; while (*v == ' ' || *v == '\t') ++v;
 				std::string low(v); for (auto& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 				bool path = false; for (const char *pf : {"this.", "temp.", "player.", "client.", "clientr.", "server.", "serverr.", "params"}) path = path || low.rfind(pf, 0) == 0;
