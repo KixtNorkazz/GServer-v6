@@ -1138,12 +1138,11 @@ bool Player::addWeapon(const std::shared_ptr<Weapon>& weapon)
 {
 	if (weapon == nullptr) return false;
 
-	// See if the player already has the weapon.
-	if (!account.hasWeapon(weapon->name))
-	{
-		account.weapons.push_back(weapon->name);
-		if (m_id == 0) return true;
-	}
+	if (account.hasWeapon(weapon->name))
+		return true;
+
+	account.weapons.push_back(weapon->name);
+	if (m_id == 0) return true;
 
 	// Send weapon.
 	weapon->registerWeaponWithPlayer(shared_from_this());
