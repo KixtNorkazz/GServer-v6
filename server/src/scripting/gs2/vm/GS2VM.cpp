@@ -656,7 +656,29 @@ static bool hasTopCode(const Program& program)
 	return i < program.ops.size() && program.ops[i].code != op::RET;
 }
 
-void Instance::runTop(const Value& player)
+static void collectTopNames(const Program& program, std::set<std::string>& out)
+{
+	std::vector<bool> inFunction(program.ops.size(), false);
+	for (const auto& [name, idx] : program.functions)
+	{
+		if (idx == 0 || idx >= program.ops.size() || program.ops[idx - 1].code != op::SET_INDEX) continue;
+		const auto end = std::min(program.ops.size(), static_cast<size_t>(program.ops[idx - 1].number));
+		for (size_t i = idx; i < end; ++i) inFunction[i] = true;
+	}
+	for (size_t i = 0; i < program.ops.size(); ++i)
+		if (!inFunction[i] && program.ops[i].code == op::TYPE_VAR)
+			out.insert(lower(program.string(program.ops[i].index)));
+}
+
+static bool isGs1EventFlag(std::string_view low)
+{
+	static const std::set<std::string, std::less<>> flags = {"created", "initialized", "playerlogin", "playerlogout", "playerenters",
+		"playerleaves", "playertouchsme", "playertouchsother", "playerlaysitem", "playerchats", "playerhurt", "playerdies", "playerkilled",
+		"compusdied", "npcwarped", "exploded", "washit", "wasshot", "waspelt", "wasthrown", "timeout", "movementfinished"};
+	return flags.contains(low) || (low.starts_with("action") && low.size() > 6);
+}
+
+void Instance::runTop(const Value& player, std::string_view flag)
 {
 	if (inTop) return;
 	inTop = true;
@@ -667,6 +689,7 @@ void Instance::runTop(const Value& player)
 		th->instance = this;
 		th->player = player;
 		th->event = "(top)";
+		th->topFlag = std::string{flag};
 		th->id = m_nextThread++;
 		startFrame(*th, FuncEntry{program, 0, "(top)"}, {}, false, {});
 		if (!run(*th))
@@ -680,7 +703,11 @@ void Instance::load(const ProgramPtr& program)
 	for (const auto& [name, idx] : program->functions)
 		funcs[shortFunctionName(name)].push_back(FuncEntry{program, idx, name});
 	if (program->ops.empty()) return;
-	if (hasTopCode(*program)) topPrograms.push_back(program);
+	if (hasTopCode(*program))
+	{
+		topPrograms.push_back(program);
+		collectTopNames(*program, topNames);
+	}
 	auto th = std::make_unique<Thread>();
 	th->instance = this;
 	th->event = "(top)";
@@ -744,9 +771,15 @@ bool Instance::fireEvent(std::string_view name, std::vector<Value> args, Value p
 	std::string target = "on" + std::string{name};
 	if (!hasFunction(target) && lower(name).starts_with("on") && hasFunction(name))
 		target = std::string{name};
+	const auto low = lower(name);
+	const bool flagRead = isGs1EventFlag(low) && topNames.contains(low);
 	if (!hasFunction(target))
-		return false;
-	runTop(player);
+	{
+		if (!flagRead) return false;
+		runTop(player, low);
+		return true;
+	}
+	runTop(player, flagRead ? std::string_view{low} : std::string_view{});
 	return call(target, std::move(args), std::move(player), nullptr, name);
 }
 
@@ -998,6 +1031,7 @@ Value Instance::thisValue(Thread& th)
 Value Instance::readName(Thread& th, const std::string& name)
 {
 	const auto low = lower(name);
+	if (!th.topFlag.empty() && low == th.topFlag) return Value(1.0);
 	for (auto it = th.withs.rbegin(); it != th.withs.rend(); ++it)
 		if (*it && (*it)->has(name)) return (*it)->get(name);
 	if (!th.frames.empty())

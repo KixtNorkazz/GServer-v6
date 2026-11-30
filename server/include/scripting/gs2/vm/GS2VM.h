@@ -231,6 +231,7 @@ struct Thread
 	std::vector<ObjectPtr> withs;
 	Value player;
 	std::string event;
+	std::string topFlag;
 	double wakeAt = 0;
 	bool waiting = false;
 	std::string waitTarget, waitEvent;
@@ -306,6 +307,7 @@ public:
 	bool isPublicFunction(std::string_view name) const;
 	std::vector<ProgramPtr> topPrograms;
 	bool inTop = false;
+	std::set<std::string> topNames;
 	std::set<std::string> joined;
 	std::set<std::string> reported;
 	std::vector<std::unique_ptr<Thread>> suspended;
@@ -319,7 +321,7 @@ public:
 	bool hasFunction(std::string_view name) const;
 	bool call(std::string_view name, std::vector<Value> args, Value player, Value* result = nullptr, std::string_view event = {});
 	bool fireEvent(std::string_view name, std::vector<Value> args, Value player);
-	void runTop(const Value& player);
+	void runTop(const Value& player, std::string_view flag = {});
 	void tick(double now);
 	void wake(const std::string& target, const std::string& event);
 	size_t threadCount() const { return suspended.size(); }
