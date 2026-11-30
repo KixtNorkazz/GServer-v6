@@ -865,8 +865,12 @@ static void flattenCaseBlocks(std::string& src)
 		if (ch == '"') { for (++i; i < src.size() && src[i] != '"' && src[i] != '\n'; ++i) if (src[i] == '\\') ++i; lastSig = '"'; continue; }
 		if (std::isspace(static_cast<unsigned char>(ch))) continue;
 		if (wordAt(i, "switch")) { switchNext = true; parenDepth = 0; i += 5; lastSig = 'h'; continue; }
-		if ((wordAt(i, "case") || wordAt(i, "default")) && !stack.empty() && stack.back().ctx == Ctx::CaseBlock)
-			stack.back().hasLabel = true;
+		if (ch == '\'') { const size_t e = src.find_first_of("'\n", i + 1); if (e != std::string::npos && src[e] == '\'') { i = e; lastSig = '\''; continue; } }
+		if (!stack.empty() && stack.back().ctx == Ctx::CaseBlock && (i == 0 || src[i - 1] != '.'))
+		{
+			if (wordAt(i, "default")) { size_t k = i + 7; while (k < src.size() && (src[k] == ' ' || src[k] == '\t')) ++k; if (k < src.size() && src[k] == ':') stack.back().hasLabel = true; }
+			else if (wordAt(i, "case")) { const size_t e = src.find_first_of(":;{}\n", i + 4); if (e != std::string::npos && src[e] == ':') stack.back().hasLabel = true; }
+		}
 		if (ch == '(') ++parenDepth;
 		else if (ch == ')') --parenDepth;
 		else if (ch == '{')
@@ -927,7 +931,14 @@ bool ParserContext::parse(const std::string& source)
 				if (w > 0 && j < source.size() && std::isspace(static_cast<unsigned char>(source[j])))
 				{
 					while (j < source.size() && std::isspace(static_cast<unsigned char>(source[j]))) ++j;
-					size_t semi = source.find_first_of(";}", j);
+					bool gs2String = false;
+					if (j < source.size() && source[j] == '"')
+					{
+						size_t k = j + 1; while (k < source.size() && source[k] != '"') k += source[k] == '\\' ? 2 : 1;
+						size_t r = k + 1; while (r < source.size() && std::isspace(static_cast<unsigned char>(source[r]))) ++r;
+						gs2String = k < source.size() && r < source.size() && (source[r] == ';' || source[r] == '}' || source[r] == '@');
+					}
+					size_t semi = gs2String ? std::string::npos : source.find_first_of(";}", j);
 					if (semi != std::string::npos && source[semi] == '}') --semi;
 					if (j < source.size() && semi != std::string::npos && std::string_view(";+%&|@}").find(source[j]) == std::string_view::npos)
 					{

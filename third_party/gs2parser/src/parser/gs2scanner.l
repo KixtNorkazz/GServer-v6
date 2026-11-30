@@ -45,7 +45,52 @@ static int gs1TextArg(const std::string& cmd, int idx)
 	if (cmd == "wraptext") return idx == 2 ? 1 : (idx == 1 ? 0 : -1);
 	return -1;
 }
-static bool gs1TextIsExpr(const char *yt, int len)
+static bool gs1AtStatementStart(const char *base, const char *p)
+{
+	const char *q = p;
+	bool crossedLine = false;
+	while (q > base)
+	{
+		const char c = q[-1];
+		if (c == ' ' || c == '\t' || c == '\r') { --q; continue; }
+		if (c == '\n')
+		{
+			--q; crossedLine = true;
+			const char *ls = q; while (ls > base && ls[-1] != '\n') --ls;
+			bool inStr = false;
+			for (const char *k = ls; k + 1 < q; ++k)
+			{
+				if (inStr && *k == '\\') { ++k; continue; }
+				if (*k == '"') inStr = !inStr;
+				else if (!inStr && k[0] == '/' && k[1] == '/') { q = k; break; }
+			}
+			continue;
+		}
+		if (c == '/' && q - 1 > base && q[-2] == '*')
+		{
+			const char *k = q - 2;
+			while (k > base && !(k[-1] == '/' && *k == '*')) --k;
+			q = k > base ? k - 1 : base;
+			continue;
+		}
+		break;
+	}
+	if (q == base) return true;
+	const char c = q[-1];
+	if (c == ';' || c == '{' || c == '}' || c == ')' || c == ':') return true;
+	if (std::isalnum(static_cast<unsigned char>(c)) || c == '_')
+	{
+		const char *w = q; while (w > base && (std::isalnum(static_cast<unsigned char>(w[-1])) || w[-1] == '_')) --w;
+		const std::string word(w, q);
+		if (word == "else" || word == "do") return true;
+		if (word == "function" || word == "return" || word == "new" || word == "in") return false;
+		return crossedLine;
+	}
+	if (c == '"' || c == ']') return crossedLine;
+	return false;
+}
+
+static int gs1TextIsExpr(const char *yt, int len)
 {
 	int i = 0;
 	while (i < len && (std::isalnum(static_cast<unsigned char>(yt[i])) || yt[i] == '_')) ++i;
@@ -53,25 +98,35 @@ static bool gs1TextIsExpr(const char *yt, int len)
 	int e = len;
 	while (e > i && std::isspace(static_cast<unsigned char>(yt[e - 1]))) --e;
 	const std::string t(yt + i, static_cast<size_t>(e - i));
-	if (t.empty()) return false;
+	if (t.empty()) return 0;
 	auto wholeString = [](const std::string& x) {
 		if (x.size() < 2 || x.front() != '"' || x.back() != '"') return false;
 		for (size_t k = 1; k + 1 < x.size(); ++k) { if (x[k] == '\\') { ++k; continue; } if (x[k] == '"') return false; }
 		return true;
 	};
-	if (wholeString(t)) return true;
+	if (wholeString(t)) return 1;
+	if (t.front() == '"')
+	{
+		size_t k = 1; while (k < t.size() && t[k] != '"') k += t[k] == '\\' ? 2 : 1;
+		if (k < t.size()) { size_t r = k + 1; while (r < t.size() && std::isspace(static_cast<unsigned char>(t[r]))) ++r; if (r < t.size() && t[r] == '@') return 1; }
+	}
 	if (t.front() == '(' && t.back() == ')')
 	{
 		std::string in = t.substr(1, t.size() - 2);
 		while (!in.empty() && std::isspace(static_cast<unsigned char>(in.front()))) in.erase(in.begin());
 		while (!in.empty() && std::isspace(static_cast<unsigned char>(in.back()))) in.pop_back();
-		if (wholeString(in) || in.find('@') != std::string::npos) return true;
-		for (const char *pf : {"this.", "temp.", "player.", "client.", "clientr.", "server.", "serverr.", "params"}) if (in.rfind(pf, 0) == 0) return true;
+		if (wholeString(in) || in.find('@') != std::string::npos) return 2;
+		for (const char *pf : {"this.", "temp.", "player.", "client.", "clientr.", "server.", "serverr.", "params"}) if (in.rfind(pf, 0) == 0) return 2;
+		bool word = !in.empty();
+		for (const char ch : in) if (!(std::isalnum(static_cast<unsigned char>(ch)) || ch == '_' || ch == '.')) word = false;
+		if (word) return 2;
+		size_t q = 0; while (q < in.size() && (std::isalnum(static_cast<unsigned char>(in[q])) || in[q] == '_' || in[q] == '.')) ++q;
+		if (q > 0 && q < in.size() && in[q] == '(' && in.back() == ')') return 2;
 	}
-	if (t[0] != '-') return false;
+	if (t[0] != '-') return 0;
 	bool num = true;
 	for (size_t k = 1; k < t.size(); ++k) if (!(std::isdigit(static_cast<unsigned char>(t[k])) || t[k] == '.')) num = false;
-	return num && t != "-" && t.find_first_of("0123456789") != std::string::npos;
+	return (num && t != "-" && t.find_first_of("0123456789") != std::string::npos) ? 1 : 0;
 }
 %}
 %%
@@ -244,12 +299,20 @@ static bool gs1TextIsExpr(const char *yt, int len)
 <C_COMMENT>\n		{ yyextra->lineNumber++;yyextra->columnNumber = 0; }
 <C_COMMENT>.		{ }
 
+(?i:message|say2)[ \t\r\n]+\"(\\.|[^"\\])*\"[ \t\r\n]*/[;}@]	{
+				int n = 0; while (n < yyleng && (std::isalnum(static_cast<unsigned char>(yytext[n])) || yytext[n] == '_')) ++n;
+				yyless(n);
+				yylval->sval = yyextra->saveString(yytext, n);
+				if (!gs1AtStatementStart(YY_CURRENT_BUFFER_LVALUE->yy_ch_buf, yytext)) return T_IDENTIFIER;
+				std::string w(yytext, n); for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+				yyextra->gs1Braces = 0; yyextra->gs1Cmd = w; yyextra->gs1ArgIdx = 0; yyextra->gs1Parens = 0;
+				BEGIN(GS1ARG); return T_GS1CMD; }
 (?i:message|say2)[ \t\r\n]+([^;+%&|@ \t\r\n}][^;}]*)?/"}"	{
 				{
 					int n = 0; while (n < yyleng && (std::isalnum(static_cast<unsigned char>(yytext[n])) || yytext[n] == '_')) ++n;
 					int j = n; while (j < yyleng && std::isspace(static_cast<unsigned char>(yytext[j]))) ++j;
 					const char *base = YY_CURRENT_BUFFER_LVALUE->yy_ch_buf;
-					const bool afterDot = yytext > base && yytext[-1] == '.';
+					const bool afterDot = !gs1AtStatementStart(base, yytext);
 					auto starts = [&](const char *op) { const size_t l = std::strlen(op); return j + static_cast<int>(l) <= yyleng && std::strncmp(yytext + j, op, l) == 0; };
 					const bool oper = starts("==") || starts("!=") || starts("<=") || starts(">=") || ((starts("+=") || starts("-=") || starts("*=") || starts("/=")) && j + 2 < yyleng && (std::isspace(static_cast<unsigned char>(yytext[j + 2])) || std::isdigit(static_cast<unsigned char>(yytext[j + 2]))))
 						|| (j < yyleng && yytext[j] == '=')
@@ -261,7 +324,13 @@ static bool gs1TextIsExpr(const char *yt, int len)
 						return T_IDENTIFIER;
 					}
 				}
-				if (gs1TextIsExpr(yytext, yyleng))
+				const int exprKind = gs1TextIsExpr(yytext, yyleng);
+				if (exprKind == 2)
+				{
+					int n = 0; while (n < yyleng && (std::isalnum(static_cast<unsigned char>(yytext[n])) || yytext[n] == '_')) ++n;
+					yyless(n); yylval->sval = yyextra->saveString(yytext, n); return T_IDENTIFIER;
+				}
+				if (exprKind == 1)
 				{
 					int n = 0; while (n < yyleng && (std::isalnum(static_cast<unsigned char>(yytext[n])) || yytext[n] == '_')) ++n;
 					yyless(n);
@@ -276,7 +345,7 @@ static bool gs1TextIsExpr(const char *yt, int len)
 					int n = 0; while (n < yyleng && (std::isalnum(static_cast<unsigned char>(yytext[n])) || yytext[n] == '_')) ++n;
 					int j = n; while (j < yyleng && std::isspace(static_cast<unsigned char>(yytext[j]))) ++j;
 					const char *base = YY_CURRENT_BUFFER_LVALUE->yy_ch_buf;
-					const bool afterDot = yytext > base && yytext[-1] == '.';
+					const bool afterDot = !gs1AtStatementStart(base, yytext);
 					auto starts = [&](const char *op) { const size_t l = std::strlen(op); return j + static_cast<int>(l) <= yyleng && std::strncmp(yytext + j, op, l) == 0; };
 					const bool oper = starts("==") || starts("!=") || starts("<=") || starts(">=") || ((starts("+=") || starts("-=") || starts("*=") || starts("/=")) && j + 2 < yyleng && (std::isspace(static_cast<unsigned char>(yytext[j + 2])) || std::isdigit(static_cast<unsigned char>(yytext[j + 2]))))
 						|| (j < yyleng && yytext[j] == '=')
@@ -288,7 +357,13 @@ static bool gs1TextIsExpr(const char *yt, int len)
 						return T_IDENTIFIER;
 					}
 				}
-				if (gs1TextIsExpr(yytext, yyleng))
+				const int exprKind = gs1TextIsExpr(yytext, yyleng);
+				if (exprKind == 2)
+				{
+					int n = 0; while (n < yyleng && (std::isalnum(static_cast<unsigned char>(yytext[n])) || yytext[n] == '_')) ++n;
+					yyless(n); yylval->sval = yyextra->saveString(yytext, n); return T_IDENTIFIER;
+				}
+				if (exprKind == 1)
 				{
 					int n = 0; while (n < yyleng && (std::isalnum(static_cast<unsigned char>(yytext[n])) || yytext[n] == '_')) ++n;
 					yyless(n);
@@ -315,7 +390,9 @@ static bool gs1TextIsExpr(const char *yt, int len)
 					std::string low(v); for (auto& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 					bool path = false; for (const char *pf : {"this.", "temp.", "player.", "client.", "clientr.", "server.", "serverr.", "params"}) path = path || low.rfind(pf, 0) == 0;
 					const bool wholeString = v.size() >= 2 && v.front() == '"' && v.back() == '"' && v.find('"', 1) == v.size() - 1;
-					if (!path && !wholeString)
+					bool call = false;
+					for (size_t q = 1; q < v.size(); ++q) if (v[q] == '(' && (std::isalnum(static_cast<unsigned char>(v[q - 1])) || v[q - 1] == '_')) call = true;
+					if (!path && !wholeString && v.find('@') == std::string::npos && !call)
 					{
 						if (v.find_first_of(" \t\"?'!:~") != std::string::npos || v.find("..") != std::string::npos || v.front() == '*' || v.back() == '*') raw = true;
 						const auto dot = low.rfind('.');
@@ -339,7 +416,20 @@ static bool gs1TextIsExpr(const char *yt, int len)
 				bool plain = true; for (const char ch : text) if (!(std::isalnum(static_cast<unsigned char>(ch)) || ch == '_')) plain = false;
 				std::string low(text); for (auto& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 				bool path = false; for (const char *pf : {"this.", "temp.", "player.", "client.", "clientr.", "server.", "serverr.", "params"}) path = path || low.rfind(pf, 0) == 0;
-				if (plain || path)
+				bool expr = false;
+				if (text.find('[') != std::string::npos && text[0] != '[') expr = true;
+				if (text.find('*') != std::string::npos && text.front() != '*' && text.back() != '*') expr = true;
+				{
+					bool dotted = text.find('.') != std::string::npos && text.back() != '.' && (std::isalpha(static_cast<unsigned char>(text[0])) || text[0] == '_');
+					for (const char ch : text) if (!(std::isalnum(static_cast<unsigned char>(ch)) || ch == '_' || ch == '.')) dotted = false;
+					if (dotted)
+					{
+						static const std::unordered_set<std::string> known = {"png", "gif", "mng", "gani", "wav", "mp3", "ogg", "jpg", "nw", "gmap", "txt"};
+						std::string ext = low.substr(low.rfind('.') + 1);
+						if (!known.contains(ext)) expr = true;
+					}
+				}
+				if (plain || path || expr)
 				{
 					int n = 0; while (n < yyleng && std::isalpha(static_cast<unsigned char>(yytext[n]))) ++n;
 					yyless(n); yylval->sval = yyextra->saveString(yytext, n); return T_IDENTIFIER;
@@ -348,6 +438,7 @@ static bool gs1TextIsExpr(const char *yt, int len)
 (?i:addtiledef2?)[ \t]+[^;\n(][^;\n]*	{yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1RAWCMD;}
 (?i:addstring|attachplayertoobj|changeimgcolors|changeimgmode|changeimgpart|changeimgvis|changeimgzoom|changezoom|deletestring|enablefeatures|freezeplayer|hideimg|hideimgs|hideplayer|hitcompu|hitnpc|hitplayer|insertstring|join|lay|lay2|loadmap|message|move|play|playersetani|playlooped|putbomb|putcomp|putexplosion|putexplosion2|puthorse|putleaps|putnpc|removeitem|removestring|replaceani|replacestring|say|say2|sendtonc|sendtorc|setani|setarray|setbeltcolor|setbody|setcharani|setchargender|setcharprop|setcoatcolor|setcoloreffect|seteffect|seteffectmode|setfocus|setgif|setgifpart|sethead|setimg|setimgpart|setlevel|setlevel2|setmap|setminimap|setplayerdir|setplayerprop|setshape|setshape2|setshield|setshoecolor|setskincolor|setsleevecolor|setstring|setsword|settimer|setzoomeffect|shootarrow|shootball|shootfireball|shootfireblast|shootnuke|showani|showani2|showimg|showimg2|showpoly|showpoly2|showstats|showtext|showtext2|sleep|stopsound|timereverywhere|tokenize|toweapons|triggeraction|wraptext|wraptext2)[ \t]+/[A-Za-z0-9_"'.\-#,] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; { std::string w(yytext, n); for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 	static const std::unordered_set<std::string> nameFirst = {"join", "loadmap", "play", "playersetani", "playlooped", "puthorse", "replaceani", "setani", "setcharani", "setgif", "setimg", "setlevel", "setlevel2", "showani"};
+	if (!gs1AtStatementStart(YY_CURRENT_BUFFER_LVALUE->yy_ch_buf, yytext)) { yyless(n); return T_IDENTIFIER; }
 	yyextra->gs1Cmd = w; yyextra->gs1ArgIdx = 0; yyextra->gs1Parens = 0;
 	if (nameFirst.contains(w)) BEGIN(GS1NAME); else BEGIN(GS1ARG); } return T_GS1CMD;}
 (?i:blockagain|blockagainlocal|removetiledefs|canbecarried|canbepulled|canbepushed|cannotbecarried|cannotbepulled|cannotbepushed|destroy|disabledefmovement|disableweapons|dontblock|dontblocklocal|drawaslight|drawoverplayer|drawunderplayer|enabledefmovement|enablefeatures|enableweapons|followplayer|freezeplayer2|hide|hidelocal|hideplayer|hidesword|noplayerkilling|resetfocus|show|showcharacter|showlocal|showstats|stopmidi|stopsound|takeplayercarry|takeplayerhorse|throwcarry|toinventory|unfreezeplayer)[ \t]*/[ \t\r\n]*[;}] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; yyextra->gs1Cmd.clear(); BEGIN(GS1ARG); return T_GS1CMD0;}
