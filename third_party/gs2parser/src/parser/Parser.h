@@ -87,6 +87,11 @@ class ParserContext
 		StatementNode * makeGs1TextCommand(std::string *text);
 		StatementNode * makeGs1PropCommand(std::string *text);
 		ExpressionNode * makeGs1StrCompare(std::string *text);
+		ExpressionNode * gs1TextWithCodes(const std::string& raw);
+		ExpressionNode * gs1CodeValue(char code, const std::string& inner);
+		ExpressionNode * gs1NameExpr(const std::string& name);
+		ExpressionNode * gs1VarByName(const std::string& name);
+		ExpressionNode * makeGs1SCode(std::string *raw);
 		StatementNode * orEmpty(StatementNode *body) { return body ? body : static_cast<StatementNode *>(alloc<StatementBlock>()); }
 		ExpressionBinaryOpNode * makeAssign(ExpressionNode *left, ExpressionNode *right);
 		void addConstant(const std::string& ident, ExpressionIdentifierNode *node);
@@ -149,6 +154,10 @@ class ParserContext
 		std::stack<SwitchCaseState> switchCases;
 
 		ArenaAllocator<> nodeArena;
+		struct Gs1Sub;
+		std::vector<std::unique_ptr<Gs1Sub>> gs1Subs;
+		ExpressionNode * gs1ParseExpr(const std::string& src);
+		ExpressionNode * gs1SplitCodes(const std::string& text, bool name);
 		StatementBlock* programNode;
 		GS2ErrorService& errorService;
 };

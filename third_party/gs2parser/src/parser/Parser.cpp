@@ -69,6 +69,14 @@ std::string unquoteString(std::string_view str)
 	return result;
 }
 
+struct ParserContext::Gs1Sub
+{
+	bool failed = false;
+	GS2ErrorService service;
+	ParserContext ctx;
+	Gs1Sub() : service([this](GS2CompilerError&) { failed = true; }), ctx(service) {}
+};
+
 ParserContext::ParserContext(GS2ErrorService& service)
 		: lineNumber(0), columnNumber(0), scanner(nullptr), buffer(nullptr), failed(false), inputStringPtr(nullptr),
 		  lambdaFunctionCount(0), programNode(nullptr), errorService(service)
@@ -107,6 +115,7 @@ void ParserContext::reset()
 
 	// Reset our tables
 	constantsTable = {};
+	gs1Subs.clear();
 	switchCases = {};
 	stringTable = {};
 
@@ -476,6 +485,8 @@ StatementNode * ParserContext::makeGs1TextCommand(std::string *raw)
 		}
 		arg = path;
 	}
+	else if (ExpressionNode *e = gs1TextWithCodes(rest); e != nullptr)
+		arg = e;
 	else
 		arg = alloc<ExpressionStringConstNode>(saveString(rest.c_str(), static_cast<int>(rest.size())));
 	auto *list = new std::vector<ExpressionNode *>{arg};
@@ -803,6 +814,10 @@ StatementNode * ParserContext::makeGs1Command(std::string *name, std::vector<Exp
 		if (!word.starts_with("this") && !word.starts_with("temp"))
 			(*list)[i] = alloc<ExpressionStringConstNode>(saveString(word.c_str(), static_cast<int>(word.size())));
 	}
+	for (size_t ai = (low == "setstring" ? 1 : 0); ai < list->size(); ++ai)
+		if (auto& a = (*list)[ai]; a != nullptr && a->NodeType() == ExpressionStringConstNode::NodeName)
+			if (ExpressionNode *e = gs1TextWithCodes(*static_cast<ExpressionStringConstNode *>(a)->val); e != nullptr)
+				a = e;
 	if ((low == "setcharprop" || low == "setplayerprop") && !list->empty() && (*list)[0]->NodeType() == ExpressionStringConstNode::NodeName)
 	{
 		const std::string code = *static_cast<ExpressionStringConstNode *>((*list)[0])->val;
@@ -857,6 +872,21 @@ StatementNode * ParserContext::makeGs1Command(std::string *name, std::vector<Exp
 		return block;
 	}
 
+	if ((low == "wraptext" && list->size() >= 3) || (low == "wraptext2" && list->size() >= 4))
+	{
+		auto *wrapCall = alloc<ExpressionPostfixNode>(alloc<ExpressionFnCallNode>(alloc<ExpressionIdentifierNode>(saveString(low.c_str(), static_cast<int>(low.size()))), nullptr, list));
+		auto *set1 = alloc<ExpressionBinaryOpNode>(alloc<ExpressionIdentifierNode>(saveString("tokens", 6)), wrapCall, ExpressionOp::Assign, true);
+		auto *fnSize = alloc<ExpressionIdentifierNode>(saveString("size", 4)); fnSize->checkForReservedIdents = false;
+		auto *sizeCall = alloc<ExpressionPostfixNode>(alloc<ExpressionFnCallNode>(fnSize, alloc<ExpressionIdentifierNode>(saveString("tokens", 6)), new std::vector<ExpressionNode *>()));
+		auto *set2 = alloc<ExpressionBinaryOpNode>(alloc<ExpressionIdentifierNode>(saveString("tokenscount", 11)), sizeCall, ExpressionOp::Assign, true);
+		auto *block = alloc<StatementBlock>(set1);
+		block->append(set2);
+		return block;
+	}
+
+	if (low == "setstring" && list->size() >= 2 && (*list)[0]->NodeType() == ExpressionStringConstNode::NodeName)
+		if (ExpressionNode *target = gs1VarByName(*static_cast<ExpressionStringConstNode *>((*list)[0])->val); target != nullptr && target->NodeType() == ExpressionPostfixNode::NodeName)
+			(*list)[0] = target;
 	if (low == "setstring" && list->size() >= 2 && ((*list)[0]->NodeType() == ExpressionPostfixNode::NodeName || (*list)[0]->NodeType() == ExpressionIdentifierNode::NodeName))
 	{
 		auto *assign = alloc<ExpressionBinaryOpNode>((*list)[0], (*list)[1], ExpressionOp::Assign, true);
@@ -865,6 +895,150 @@ StatementNode * ParserContext::makeGs1Command(std::string *name, std::vector<Exp
 	}
 	auto call = alloc<ExpressionFnCallNode>(alloc<ExpressionIdentifierNode>(name), nullptr, list);
 	return alloc<ExpressionPostfixNode>(call);
+}
+
+ExpressionNode * ParserContext::gs1ParseExpr(const std::string& src)
+{
+	auto sub = std::make_unique<Gs1Sub>();
+	const bool ok = sub->ctx.parse("function __gs1code__() { return (" + src + "); }");
+	if (!ok || sub->failed)
+		return nullptr;
+	StatementBlock *root = sub->ctx.getRootStatement();
+	if (root == nullptr) return nullptr;
+	for (StatementNode *st : root->statements)
+	{
+		if (st == nullptr || st->NodeType() != StatementFnDeclNode::NodeName) continue;
+		auto *fn = static_cast<StatementFnDeclNode *>(st);
+		if (fn->ident == nullptr || *fn->ident != "__gs1code__" || fn->stmtBlock == nullptr) continue;
+		std::vector<StatementBlock *> blocks{fn->stmtBlock};
+		while (!blocks.empty())
+		{
+			StatementBlock *blk = blocks.back(); blocks.pop_back();
+			for (StatementNode *b : blk->statements)
+			{
+				if (b == nullptr) continue;
+				if (b->NodeType() == StatementBlock::NodeName) { blocks.push_back(static_cast<StatementBlock *>(b)); continue; }
+				if (b->NodeType() != StatementReturnNode::NodeName) continue;
+				ExpressionNode *e = static_cast<StatementReturnNode *>(b)->expr;
+				if (e == nullptr) return nullptr;
+				gs1Subs.push_back(std::move(sub));
+				return e;
+			}
+		}
+	}
+	return nullptr;
+}
+
+ExpressionNode * ParserContext::gs1CodeValue(char code, const std::string& inner)
+{
+	if (code == 's')
+		return gs1VarByName(inner);
+	ExpressionNode *e = gs1ParseExpr(inner);
+	if (e == nullptr) return nullptr;
+	if (code == 't')
+	{
+		auto *tok = alloc<ExpressionPostfixNode>(alloc<ExpressionIdentifierNode>(saveString("tokens", 6)));
+		tok->addNode(alloc<ExpressionArrayIndexNode>(new std::vector<ExpressionNode *>{e}));
+		return tok;
+	}
+	return e;
+}
+
+ExpressionNode * ParserContext::gs1SplitCodes(const std::string& text, bool name)
+{
+	std::vector<ExpressionNode *> parts;
+	std::string lit;
+	auto flush = [&]() { if (!lit.empty()) { parts.push_back(alloc<ExpressionStringConstNode>(saveString(lit.c_str(), static_cast<int>(lit.size())))); lit.clear(); } };
+	for (size_t i = 0; i < text.size();)
+	{
+		if (text[i] == '#' && i + 2 < text.size() && (text[i + 1] == 'v' || text[i + 1] == 's' || text[i + 1] == 't') && text[i + 2] == '(')
+		{
+			size_t j = i + 3; int depth = 1;
+			while (j < text.size() && depth > 0) { if (text[j] == '(') ++depth; else if (text[j] == ')') --depth; if (depth > 0) ++j; }
+			if (j < text.size())
+			{
+				ExpressionNode *v = gs1CodeValue(text[i + 1], text.substr(i + 3, j - i - 3));
+				if (v != nullptr) { flush(); parts.push_back(v); i = j + 1; continue; }
+			}
+		}
+		if (name && text[i] == '#' && i + 1 < text.size() && std::isalnum(static_cast<unsigned char>(text[i + 1])))
+		{
+			size_t len = 2;
+			if (text[i + 1] == 'C' && i + 2 < text.size() && std::isdigit(static_cast<unsigned char>(text[i + 2]))) len = 3;
+			flush();
+			parts.push_back(alloc<ExpressionIdentifierNode>(saveString(text.c_str() + i, static_cast<int>(len))));
+			i += len;
+			continue;
+		}
+		lit += text[i++];
+	}
+	flush();
+	if (parts.empty()) return alloc<ExpressionStringConstNode>(saveString("", 0));
+	ExpressionNode *e = parts.front();
+	for (size_t k = 1; k < parts.size(); ++k) e = alloc<ExpressionStrConcatNode>(e, parts[k]);
+	return e;
+}
+
+ExpressionNode * ParserContext::gs1TextWithCodes(const std::string& raw)
+{
+	if (raw.find("#v(") == std::string::npos && raw.find("#s(") == std::string::npos && raw.find("#t(") == std::string::npos)
+		return nullptr;
+	return gs1SplitCodes(raw, false);
+}
+
+ExpressionNode * ParserContext::gs1NameExpr(const std::string& name)
+{
+	return gs1SplitCodes(name, true);
+}
+
+ExpressionNode * ParserContext::gs1VarByName(const std::string& rawName)
+{
+	std::string n = rawName;
+	while (!n.empty() && (n.front() == ' ' || n.front() == '\t')) n.erase(n.begin());
+	while (!n.empty() && (n.back() == ' ' || n.back() == '\t')) n.pop_back();
+	if (n.empty()) return nullptr;
+	bool plain = std::isalpha(static_cast<unsigned char>(n[0])) || n[0] == '_';
+	for (size_t i = 0; plain && i < n.size(); ++i)
+	{
+		const unsigned char c = static_cast<unsigned char>(n[i]);
+		if (c == '.') { if (i + 1 >= n.size() || !(std::isalpha(static_cast<unsigned char>(n[i + 1])) || n[i + 1] == '_')) plain = false; }
+		else if (!(std::isalnum(c) || c == '_')) plain = false;
+	}
+	if (plain)
+	{
+		ExpressionPostfixNode *path = nullptr;
+		size_t start = 0;
+		while (start <= n.size())
+		{
+			const size_t dot = std::min(n.find('.', start), n.size());
+			const std::string part = n.substr(start, dot - start);
+			auto *id = alloc<ExpressionIdentifierNode>(saveString(part.c_str(), static_cast<int>(part.size())));
+			if (path == nullptr) path = alloc<ExpressionPostfixNode>(id); else path->addNode(id);
+			start = dot + 1;
+		}
+		return path;
+	}
+	std::string low = n; for (auto& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+	for (const char *root : {"this.", "temp.", "clientr.", "client.", "serverr.", "server.", "player."})
+	{
+		const size_t len = std::strlen(root);
+		if (low.compare(0, len, root) == 0 && n.size() > len)
+		{
+			auto *path = alloc<ExpressionPostfixNode>(alloc<ExpressionIdentifierNode>(saveString(n.c_str(), static_cast<int>(len - 1))));
+			path->addNode(gs1NameExpr(n.substr(len)));
+			return path;
+		}
+	}
+	auto *args = new std::vector<ExpressionNode *>{gs1NameExpr(n)};
+	return alloc<ExpressionPostfixNode>(alloc<ExpressionFnCallNode>(alloc<ExpressionIdentifierNode>(saveString("makevar", 7)), nullptr, args));
+}
+
+ExpressionNode * ParserContext::makeGs1SCode(std::string *raw)
+{
+	const std::string& t = *raw;
+	const std::string inner = t.size() >= 4 ? t.substr(3, t.size() - 4) : std::string{};
+	if (ExpressionNode *e = gs1VarByName(inner); e != nullptr) return e;
+	return alloc<ExpressionStringConstNode>(saveString(t.c_str(), static_cast<int>(t.size())));
 }
 
 void ParserContext::addParserError(const std::string& errmsg)

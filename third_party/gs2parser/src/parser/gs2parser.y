@@ -54,7 +54,7 @@ typedef void* yyscan_t;
 %token<sval> T_FLOAT
 %token<sval> T_IDENTIFIER
 %token<sval> T_STRCONSTANT
-%token<sval> T_GS1CMD T_GS1CMD0 T_GS1RAWCMD T_GS1TEXTCMD T_GS1TEXTEND T_GS1PROPCMD T_GS1STRCMP
+%token<sval> T_GS1CMD T_GS1CMD0 T_GS1RAWCMD T_GS1TEXTCMD T_GS1TEXTEND T_GS1PROPCMD T_GS1STRCMP T_GS1SCODE
 %token<cval> '@'
 %token '.' ',' ':' ';' '|'
 %token '(' ')'
@@ -344,6 +344,7 @@ primary:
 	| T_KWCAST_FLOAT	{ $$ = parser->alloc<ExpressionIdentifierNode>(parser->saveString("float", 5)); }
 	| '(' expr ')'		{ $$ = $2; }
 	| T_GS1STRCMP		{ $$ = parser->makeGs1StrCompare($1); }
+	| T_GS1SCODE		{ $$ = parser->makeGs1SCode($1); }
 	;
 
 postfix:

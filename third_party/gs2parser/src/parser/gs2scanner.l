@@ -36,9 +36,25 @@ HEXNUM		 [a-fA-F0-9]
 %x GS1TEXT
 
 %{
+static bool gs1HasTextCode(const std::string& t)
+{
+	if (t.find('"') != std::string::npos) return false;
+	size_t at = std::string::npos;
+	for (const char *c : {"#v(", "#s(", "#t("}) at = std::min(at, t.find(c));
+	if (at == std::string::npos) return false;
+	if (at == 0)
+	{
+		int depth = 0; size_t j = 2;
+		for (; j < t.size(); ++j) { if (t[j] == '(') ++depth; else if (t[j] == ')' && --depth == 0) break; }
+		if (j + 1 == t.size()) return false;
+	}
+	return true;
+}
 static int gs1TextArg(const std::string& cmd, int idx)
 {
-	if (cmd == "setstring") return idx == 1 ? 1 : -1;
+	if (cmd == "showimg" || cmd == "showimg2") return idx == 1 ? 0 : -1;
+	if (cmd == "setcharani" || cmd == "setani" || cmd == "playersetani") return idx == 1 ? 0 : -1;
+	if (cmd == "setstring") return idx == 1 ? 1 : (idx == 0 ? 0 : -1);
 	if (cmd == "showtext") return idx == 5 ? 1 : (idx == 3 || idx == 4 ? 0 : -1);
 	if (cmd == "showtext2") return idx == 6 ? 1 : (idx == 4 || idx == 5 ? 0 : -1);
 	if (cmd == "replaceani") return idx == 1 ? 1 : -1;
@@ -133,6 +149,17 @@ static int gs1TextIsExpr(const char *yt, int len)
 %%
 		if (yyextra->gs1Pending) { const int t = yyextra->gs1Pending; yyextra->gs1Pending = 0; if (t == ';') BEGIN(INITIAL); return t; }
 
+"#s("([^()\n;]|"("[^()\n;]*")")*")"	{
+				std::string in(yytext + 3, static_cast<size_t>(yyleng - 4));
+				bool plain = !in.empty() && (std::isalpha(static_cast<unsigned char>(in[0])) || in[0] == '_');
+				for (size_t i = 0; plain && i < in.size(); ++i)
+				{
+					const unsigned char ch = static_cast<unsigned char>(in[i]);
+					if (ch == '.') { if (i + 1 >= in.size() || !(std::isalpha(static_cast<unsigned char>(in[i + 1])) || in[i + 1] == '_')) plain = false; }
+					else if (!(std::isalnum(ch) || ch == '_')) plain = false;
+				}
+				if (plain) { yyless(2); yylval->sval = yyextra->saveString(yytext, 2); return T_IDENTIFIER; }
+				yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1SCODE; }
 #[A-Za-z][A-Za-z0-9]*	{ yylval->sval = yyextra->saveString(yytext, yyleng); return T_IDENTIFIER; }
 <GS1PLAY>[ \t]+	{ }
 <GS1PLAY>[^ \t;}\n"#@(][^;}\n]*	{
@@ -145,10 +172,10 @@ static int gs1TextIsExpr(const char *yt, int len)
 			}
 <GS1PLAY>.|\n	{ BEGIN(GS1ARG); yyless(0); }
 <GS1NAME>[ \t]+	{ }
-<GS1NAME>[A-Za-z_][A-Za-z0-9_\-\.\/:%~?&=]*	{
+<GS1NAME>[A-Za-z_]([A-Za-z0-9_\-\.\/:%~?&=]|"#"[svt]"("[^()\n;]*")")*	{
 				BEGIN(GS1ARG);
 				std::string w(yytext, yyleng); for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-				if (w.starts_with("this") || w.starts_with("temp") || w.starts_with("player") || w.starts_with("client") || w.starts_with("server") || w.starts_with("params") || w.find('.') == std::string::npos && w.find('-') == std::string::npos && w.find('/') == std::string::npos)
+				if (w.starts_with("this") || w.starts_with("temp") || w.starts_with("player") || w.starts_with("client") || w.starts_with("server") || w.starts_with("params") || w.find('.') == std::string::npos && w.find('-') == std::string::npos && w.find('/') == std::string::npos && w.find('#') == std::string::npos)
 					yyless(0);
 				else { yylval->sval = yyextra->saveString(yytext, yyleng); return T_STRCONSTANT; }
 			}
@@ -169,6 +196,8 @@ static int gs1TextIsExpr(const char *yt, int len)
 				}
 				BEGIN(GS1ARG);
 				if (!t.empty() && t[0] == '@') { raw = true; special = false; }
+				if (special && gs1HasTextCode(t)) { raw = true; special = false; }
+				if (raw && yyextra->gs1Cmd == "setstring" && yyextra->gs1ArgIdx == 0) special = false;
 				if (raw && !special) { yyless(n); yylval->sval = yyextra->saveString(t.c_str(), static_cast<int>(t.size())); return T_STRCONSTANT; }
 				yyless(0);
 			}
@@ -415,6 +444,7 @@ static int gs1TextIsExpr(const char *yt, int len)
 						}
 					}
 				}
+				if (gs1HasTextCode(v)) raw = true;
 				if (raw) { yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1PROPCMD; }
 				std::string w(yytext, n); for (auto& ch : w) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 				yyless(n); yylval->sval = yyextra->saveString(yytext, n);
@@ -455,7 +485,7 @@ static int gs1TextIsExpr(const char *yt, int len)
 	static const std::unordered_set<std::string> nameFirst = {"join", "loadmap", "play", "playersetani", "playlooped", "puthorse", "replaceani", "setani", "setcharani", "setgif", "setimg", "setlevel", "setlevel2", "showani"};
 	if (!gs1AtStatementStart(YY_CURRENT_BUFFER_LVALUE->yy_ch_buf, yytext)) { yyless(n); return T_IDENTIFIER; }
 	yyextra->gs1Cmd = w; yyextra->gs1ArgIdx = 0; yyextra->gs1Parens = 0;
-	if (w == "play" || w == "playlooped") BEGIN(GS1PLAY); else if (nameFirst.contains(w)) BEGIN(GS1NAME); else BEGIN(GS1ARG); } return T_GS1CMD;}
+	if (w == "play" || w == "playlooped") BEGIN(GS1PLAY); else if (nameFirst.contains(w)) BEGIN(GS1NAME); else if (w == "setstring") BEGIN(GS1TEXT); else BEGIN(GS1ARG); } return T_GS1CMD;}
 (?i:blockagain|blockagainlocal|removetiledefs|canbecarried|canbepulled|canbepushed|cannotbecarried|cannotbepulled|cannotbepushed|destroy|detachplayer|disabledefmovement|disableweapons|dontblock|dontblocklocal|drawaslight|drawoverplayer|drawunderplayer|enabledefmovement|enablefeatures|enableweapons|followplayer|freezeplayer2|hide|hidelocal|hideplayer|hidesword|noplayerkilling|resetfocus|show|showcharacter|showlocal|showstats|stopmidi|stopsound|takeplayercarry|takeplayerhorse|throwcarry|toinventory|unfreezeplayer)[ \t]*/[ \t\r\n]*[;}] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; yyextra->gs1Cmd.clear(); BEGIN(GS1ARG); return T_GS1CMD0;}
 
 0x{HEXNUM}+			{yyextra->lastWasNumber = true; yylval->ival = std::stoul(yytext, nullptr, 16); return T_INT;}

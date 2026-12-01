@@ -1111,6 +1111,13 @@ void GS2CompilerVisitor::Visit(ExpressionFnCallNode *node)
 	}
 
 	if (!isObjectCall && node->args.size() == 1 && node->funcExpr != nullptr && node->funcExpr->NodeType() == ExpressionIdentifierNode::NodeName
+		&& (*static_cast<ExpressionIdentifierNode *>(node->funcExpr)->val == "#s" || *static_cast<ExpressionIdentifierNode *>(node->funcExpr)->val == "#v"))
+	{
+		node->args[0]->visit(this);
+		return;
+	}
+
+	if (!isObjectCall && node->args.size() == 1 && node->funcExpr != nullptr && node->funcExpr->NodeType() == ExpressionIdentifierNode::NodeName
 		&& *static_cast<ExpressionIdentifierNode *>(node->funcExpr)->val == "#t")
 	{
 		static std::string sTokens = "tokens";
