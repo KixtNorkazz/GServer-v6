@@ -162,6 +162,7 @@ static int gs1TextIsExpr(const char *yt, int len)
 				}
 				if (plain) { yyless(2); yylval->sval = yyextra->saveString(yytext, 2); return T_IDENTIFIER; }
 				yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1SCODE; }
+<INITIAL>"#"[12358]/[^0-9A-Za-z_]	{ yylval->sval = yyextra->saveString(yytext, yyleng); return T_IDENTIFIER; }
 #[A-Za-z][A-Za-z0-9]*	{ yylval->sval = yyextra->saveString(yytext, yyleng); return T_IDENTIFIER; }
 <GS1PLAY>[ \t]+	{ }
 <GS1PLAY>[^ \t;}\n"#@(][^;}\n]*	{
@@ -200,7 +201,13 @@ static int gs1TextIsExpr(const char *yt, int len)
 				if (!t.empty() && t[0] == '@') { raw = true; special = false; }
 				if (special && gs1HasTextCode(t)) { raw = true; special = false; }
 				if (raw && yyextra->gs1Cmd == "setstring" && yyextra->gs1ArgIdx == 0) special = false;
-				if (raw && !special) { yyless(n); yylval->sval = yyextra->saveString(t.c_str(), static_cast<int>(t.size())); return T_STRCONSTANT; }
+				if (raw && !special)
+				{
+					yyless(n);
+					const bool k1 = !(yyextra->gs1Cmd == "setstring" && yyextra->gs1ArgIdx == 0) && t.find('"') == std::string::npos && ParserContext::gs1HasOpCode(t);
+					yylval->sval = k1 ? yyextra->saveGs1Text(t.c_str(), static_cast<int>(t.size())) : yyextra->saveString(t.c_str(), static_cast<int>(t.size()));
+					return T_STRCONSTANT;
+				}
 				yyless(0);
 			}
 <GS1TEXT>.|\n	{ BEGIN(GS1ARG); yyless(0); }

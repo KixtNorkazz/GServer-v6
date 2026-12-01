@@ -87,7 +87,11 @@ class ParserContext
 		StatementNode * makeGs1TextCommand(std::string *text);
 		StatementNode * makeGs1PropCommand(std::string *text);
 		ExpressionNode * makeGs1StrCompare(std::string *text);
-		ExpressionNode * gs1TextWithCodes(const std::string& raw);
+		ExpressionNode * gs1TextWithCodes(const std::string& raw, bool gs1Text = false);
+		static size_t gs1OpCodeLen(const std::string& text, size_t i);
+		static bool gs1HasOpCode(const std::string& text);
+		std::string * saveGs1Text(const char* str, int length);
+		bool isGs1Text(const std::string *s) const { return gs1TextSet.contains(s); }
 		ExpressionNode * gs1CodeValue(char code, const std::string& inner);
 		ExpressionNode * gs1NameExpr(const std::string& name);
 		ExpressionNode * gs1VarByName(const std::string& name);
@@ -156,8 +160,10 @@ class ParserContext
 		ArenaAllocator<> nodeArena;
 		struct Gs1Sub;
 		std::vector<std::unique_ptr<Gs1Sub>> gs1Subs;
+		std::vector<std::unique_ptr<std::string>> gs1TextStore;
+		std::unordered_set<const std::string *> gs1TextSet;
 		ExpressionNode * gs1ParseExpr(const std::string& src);
-		ExpressionNode * gs1SplitCodes(const std::string& text, bool name);
+		ExpressionNode * gs1SplitCodes(const std::string& text, bool name, bool gs1Text = false);
 		StatementBlock* programNode;
 		GS2ErrorService& errorService;
 };

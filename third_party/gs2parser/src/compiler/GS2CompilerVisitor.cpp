@@ -830,7 +830,7 @@ void GS2CompilerVisitor::Visit(ExpressionIdentifierNode *node)
 		const std::string code = node->val->substr(1);
 		static const std::unordered_map<std::string, std::string> codes = {
 			{"c", "chat"}, {"a", "account"}, {"n", "nick"}, {"g", "guild"}, {"m", "ani"},
-			{"1", "swordimg"}, {"2", "shieldimg"}, {"3", "headimg"}, {"8", "bodyimg"}};
+			{"1", "swordimg"}, {"2", "shieldimg"}, {"3", "headimg"}, {"5", "horseimg"}, {"8", "bodyimg"}};
 		static std::string sPlayer = "player", sColors = "colors";
 		static std::unordered_map<std::string, std::unique_ptr<std::string>> names;
 		auto name = [&](const std::string& n) -> std::string * {
@@ -856,6 +856,32 @@ void GS2CompilerVisitor::Visit(ExpressionIdentifierNode *node)
 		if (code.size() == 2 && code[0] == 'C' && std::isdigit(static_cast<unsigned char>(code[1])))
 		{
 			path->addNode(new ExpressionIdentifierNode(&sColors));
+			path->addNode(new ExpressionArrayIndexNode(new std::vector<ExpressionNode *>{new ExpressionIntegerNode(code[1] - '0')}));
+			path->visit(this);
+			return;
+		}
+		if (code == "f" || code == "F")
+		{
+			ExpressionIdentifierNode id(name(code == "f" ? "image" : "level"));
+			id.visit(this);
+			return;
+		}
+		if (code == "W" || code == "w" || code == "S")
+		{
+			path->addNode(new ExpressionIdentifierNode(name(code == "S" ? "sword" : "weapon")));
+			path->addNode(new ExpressionIdentifierNode(name(code == "W" ? "image" : code == "w" ? "name" : "script")));
+			path->visit(this);
+			return;
+		}
+		if (code == "D" || code == "E")
+		{
+			ExpressionFnCallNode call(new ExpressionIdentifierNode(name(code == "D" ? "downloadfile" : "emoticonchar")), nullptr, new std::vector<ExpressionNode *>());
+			call.visit(this);
+			return;
+		}
+		if (code.size() == 2 && code[0] == 'P' && code[1] >= '1' && code[1] <= '9')
+		{
+			path->addNode(new ExpressionIdentifierNode(name("attr")));
 			path->addNode(new ExpressionArrayIndexNode(new std::vector<ExpressionNode *>{new ExpressionIntegerNode(code[1] - '0')}));
 			path->visit(this);
 			return;
@@ -1174,6 +1200,59 @@ void GS2CompilerVisitor::Visit(ExpressionFnCallNode *node)
 		path->addNode(new ExpressionArrayIndexNode(new std::vector<ExpressionNode *>{node->args[0]}));
 		path->visit(this);
 		return;
+	}
+
+	if (!isObjectCall && node->funcExpr != nullptr && node->funcExpr->NodeType() == ExpressionIdentifierNode::NodeName
+		&& !node->args.empty() && node->args.size() <= 2)
+	{
+		const std::string& code = *static_cast<ExpressionIdentifierNode *>(node->funcExpr)->val;
+		if (code.size() >= 2 && code[0] == '#')
+		{
+			static std::unordered_map<std::string, std::unique_ptr<std::string>> names;
+			auto nm = [&](const std::string& n) -> std::string * { auto& slot = names[n]; if (!slot) slot = std::make_unique<std::string>(n); return slot.get(); };
+			auto id = [&](const std::string& n) { return new ExpressionIdentifierNode(nm(n)); };
+			auto index = [](ExpressionNode *e) { return new ExpressionArrayIndexNode(new std::vector<ExpressionNode *>{e}); };
+			auto element = [&](const char *list, ExpressionNode *i) { auto *p = new ExpressionPostfixNode(id(list)); p->addNode(index(i)); return p; };
+			static const std::unordered_map<std::string, std::string> members = {
+				{"a", "account"}, {"m", "ani"}, {"c", "chat"}, {"g", "guild"}, {"n", "nick"},
+				{"1", "swordimg"}, {"2", "shieldimg"}, {"3", "headimg"}, {"5", "horseimg"}, {"8", "bodyimg"}};
+			const std::string c = code.substr(1);
+			ExpressionNode *a0 = node->args[0];
+			ExpressionNode *out = nullptr;
+			if (node->args.size() == 1)
+			{
+				if (const auto it = members.find(c); it != members.end()) { auto *p = element("players", a0); p->addNode(id(it->second)); out = p; }
+				else if (c.size() == 2 && (c[0] == 'C' || c[0] == 'P') && c[1] >= (c[0] == 'C' ? '0' : '1') && c[1] <= (c[0] == 'C' ? '5' : '9'))
+				{
+					auto *p = element("players", a0);
+					p->addNode(id(c[0] == 'C' ? "colors" : "attr"));
+					p->addNode(index(new ExpressionIntegerNode(c[1] - '0')));
+					out = p;
+				}
+				else if (c == "P") { auto *p = new ExpressionPostfixNode(id("player")); p->addNode(id("attr")); p->addNode(index(a0)); out = p; }
+				else if (c == "p") out = element("params", a0);
+				else if (c == "f" || c == "W" || c == "w")
+				{
+					auto *p = element(c == "f" ? "npcs" : "weapons", a0);
+					p->addNode(id(c == "w" ? "name" : "image"));
+					out = p;
+				}
+				else if (c == "K" || c == "k") out = new ExpressionFnCallNode(id(c == "K" ? "char" : "keyname"), nullptr, new std::vector<ExpressionNode *>{a0});
+				else if (c == "R" || c == "T") out = new ExpressionFnCallNode(id(c == "R" ? "random" : "trim"), a0, new std::vector<ExpressionNode *>());
+			}
+			else if (c == "P")
+			{
+				auto *p = element("players", node->args[1]);
+				p->addNode(id("attr"));
+				p->addNode(index(a0));
+				out = p;
+			}
+			if (out != nullptr)
+			{
+				out->visit(this);
+				return;
+			}
+		}
 	}
 
 	if (!isObjectCall && node->args.size() == 1 && node->funcExpr != nullptr && node->funcExpr->NodeType() == ExpressionIdentifierNode::NodeName

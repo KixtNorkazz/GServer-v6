@@ -116,6 +116,8 @@ void ParserContext::reset()
 	// Reset our tables
 	constantsTable = {};
 	gs1Subs.clear();
+	gs1TextStore.clear();
+	gs1TextSet.clear();
 	switchCases = {};
 	stringTable = {};
 
@@ -145,6 +147,46 @@ std::string* ParserContext::saveString(const char* str, int length, bool unquote
 	auto ptr = std::make_shared<std::string>(std::move(tmpStr));
 	stringTable.insert({ *ptr, ptr });
 	return ptr.get();
+}
+
+std::string * ParserContext::saveGs1Text(const char* str, int length)
+{
+	auto& s = gs1TextStore.emplace_back(std::make_unique<std::string>(str, length));
+	gs1TextSet.insert(s.get());
+	return s.get();
+}
+
+size_t ParserContext::gs1OpCodeLen(const std::string& text, size_t i)
+{
+	if (i + 1 >= text.size() || text[i] != '#') return 0;
+	const char c = text[i + 1];
+	size_t len = 0;
+	bool index = false, needArgs = false;
+	const bool digitCode = c == '1' || c == '2' || c == '3' || c == '5' || c == '8';
+	if (c == 'C' && i + 2 < text.size() && text[i + 2] >= '0' && text[i + 2] <= '5') { len = 3; index = true; }
+	else if (c == 'P' && i + 2 < text.size() && text[i + 2] >= '1' && text[i + 2] <= '9') { len = 3; index = true; }
+	else if (c == 'P' || c == 'K' || c == 'k' || c == 'p' || c == 'R' || c == 'T') { len = 2; needArgs = true; }
+	else if (c == 'L' || c == 'F' || c == 'S' || c == 'D' || c == 'E') len = 2;
+	else if (c == 'a' || c == 'm' || c == 'c' || c == 'g' || c == 'n' || c == 'f' || c == 'W' || c == 'w' || digitCode) { len = 2; index = true; }
+	else return 0;
+	if (digitCode && i + 2 < text.size() && std::isdigit(static_cast<unsigned char>(text[i + 2]))) return 0;
+	if ((index || needArgs) && i + len < text.size() && text[i + len] == '(')
+	{
+		int depth = 0;
+		for (size_t j = i + len; j < text.size(); ++j)
+		{
+			if (text[j] == '(') ++depth;
+			else if (text[j] == ')' && --depth == 0) return j + 1 - i;
+		}
+	}
+	return needArgs ? 0 : len;
+}
+
+bool ParserContext::gs1HasOpCode(const std::string& text)
+{
+	for (size_t i = text.find('#'); i != std::string::npos; i = text.find('#', i + 1))
+		if (gs1OpCodeLen(text, i) > 0) return true;
+	return false;
 }
 
 std::string * ParserContext::generateLambdaFuncName()
@@ -485,7 +527,7 @@ StatementNode * ParserContext::makeGs1TextCommand(std::string *raw)
 		}
 		arg = path;
 	}
-	else if (ExpressionNode *e = gs1TextWithCodes(rest); e != nullptr)
+	else if (ExpressionNode *e = gs1TextWithCodes(rest, rest.find('"') == std::string::npos); e != nullptr)
 		arg = e;
 	else
 		arg = alloc<ExpressionStringConstNode>(saveString(rest.c_str(), static_cast<int>(rest.size())));
@@ -511,7 +553,8 @@ StatementNode * ParserContext::makeGs1PropCommand(std::string *raw)
 	const std::string value = trim(t.substr(comma + 1));
 	auto *args = new std::vector<ExpressionNode *>{
 		alloc<ExpressionStringConstNode>(saveString(code.c_str(), static_cast<int>(code.size()))),
-		alloc<ExpressionStringConstNode>(saveString(value.c_str(), static_cast<int>(value.size())))};
+		alloc<ExpressionStringConstNode>(value.find('"') == std::string::npos && gs1HasOpCode(value)
+			? saveGs1Text(value.c_str(), static_cast<int>(value.size())) : saveString(value.c_str(), static_cast<int>(value.size())))};
 	return makeGs1Command(saveString(name.c_str(), static_cast<int>(name.size())), args);
 }
 
@@ -815,12 +858,14 @@ StatementNode * ParserContext::makeGs1Command(std::string *name, std::vector<Exp
 		if (i >= list->size() || (*list)[i]->NodeType() != ExpressionIdentifierNode::NodeName)
 			continue;
 		const auto& word = *static_cast<ExpressionIdentifierNode *>((*list)[i])->val;
+		if (gs1OpCodeLen(word, 0) == word.size() && !(i == 0 && (low == "setcharprop" || low == "setplayerprop")))
+			continue;
 		if (!word.starts_with("this") && !word.starts_with("temp"))
 			(*list)[i] = alloc<ExpressionStringConstNode>(saveString(word.c_str(), static_cast<int>(word.size())));
 	}
 	for (size_t ai = (low == "setstring" ? 1 : 0); ai < list->size(); ++ai)
 		if (auto& a = (*list)[ai]; a != nullptr && a->NodeType() == ExpressionStringConstNode::NodeName)
-			if (ExpressionNode *e = gs1TextWithCodes(*static_cast<ExpressionStringConstNode *>(a)->val); e != nullptr)
+			if (ExpressionNode *e = gs1TextWithCodes(*static_cast<ExpressionStringConstNode *>(a)->val, isGs1Text(static_cast<ExpressionStringConstNode *>(a)->val)); e != nullptr)
 				a = e;
 	if ((low == "setcharprop" || low == "setplayerprop") && !list->empty() && (*list)[0]->NodeType() == ExpressionStringConstNode::NodeName)
 	{
@@ -959,7 +1004,7 @@ ExpressionNode * ParserContext::gs1CodeValue(char code, const std::string& inner
 	return e;
 }
 
-ExpressionNode * ParserContext::gs1SplitCodes(const std::string& text, bool name)
+ExpressionNode * ParserContext::gs1SplitCodes(const std::string& text, bool name, bool gs1Text)
 {
 	std::vector<ExpressionNode *> parts;
 	std::string lit;
@@ -975,6 +1020,22 @@ ExpressionNode * ParserContext::gs1SplitCodes(const std::string& text, bool name
 				ExpressionNode *v = gs1CodeValue(text[i + 1], text.substr(i + 3, j - i - 3));
 				if (v != nullptr) { flush(); parts.push_back(v); i = j + 1; continue; }
 			}
+		}
+		if (const size_t len = !name && gs1Text ? gs1OpCodeLen(text, i) : 0; len > 0)
+		{
+			const size_t codeLen = (text[i + 1] == 'C' || text[i + 1] == 'P') && i + 2 < text.size() && std::isdigit(static_cast<unsigned char>(text[i + 2])) ? 3 : 2;
+			ExpressionNode *v = nullptr;
+			if (len == codeLen)
+				v = alloc<ExpressionIdentifierNode>(saveString(text.c_str() + i, static_cast<int>(len)));
+			else if (text[i + 1] == 'R' || text[i + 1] == 'T')
+			{
+				const std::string inner = text.substr(i + 3, len - 4);
+				if (inner.find('"') == std::string::npos && inner.find('\\') == std::string::npos)
+					v = gs1ParseExpr(text.substr(i, 2) + "(\"" + inner + "\")");
+			}
+			else
+				v = gs1ParseExpr(text.substr(i, len));
+			if (v != nullptr) { flush(); parts.push_back(v); i += len; continue; }
 		}
 		if (name && text[i] == '#' && i + 1 < text.size() && std::isalnum(static_cast<unsigned char>(text[i + 1])))
 		{
@@ -994,12 +1055,12 @@ ExpressionNode * ParserContext::gs1SplitCodes(const std::string& text, bool name
 	return e;
 }
 
-ExpressionNode * ParserContext::gs1TextWithCodes(const std::string& raw)
+ExpressionNode * ParserContext::gs1TextWithCodes(const std::string& raw, bool gs1Text)
 {
 	if (raw.find("#v(") == std::string::npos && raw.find("#s(") == std::string::npos && raw.find("#t(") == std::string::npos
-		&& raw.find("#e(") == std::string::npos && raw.find("#I(") == std::string::npos)
+		&& raw.find("#e(") == std::string::npos && raw.find("#I(") == std::string::npos && !(gs1Text && gs1HasOpCode(raw)))
 		return nullptr;
-	return gs1SplitCodes(raw, false);
+	return gs1SplitCodes(raw, false, gs1Text);
 }
 
 ExpressionNode * ParserContext::gs1NameExpr(const std::string& name)

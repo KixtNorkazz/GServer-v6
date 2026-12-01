@@ -19,6 +19,14 @@ public:
 		ASTNodeVisitor::Visit(node);
 	}
 
+	virtual void Visit(ExpressionIdentifierNode *node)
+	{
+		if (node->val != nullptr && (*node->val == "#D" || *node->val == "#E"))
+			foundFunctionCall = true;
+
+		ASTNodeVisitor::Visit(node);
+	}
+
 	template<class T>
 	void Visit(T *node)
 	{
