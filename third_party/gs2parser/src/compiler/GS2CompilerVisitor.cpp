@@ -1243,6 +1243,15 @@ void GS2CompilerVisitor::Visit(ExpressionFnCallNode *node)
 		}
 	}
 
+	if (!isObjectCall && node->args.size() == 2 && node->funcExpr != nullptr && node->funcExpr->NodeType() == ExpressionIdentifierNode::NodeName
+		&& lowerName(*static_cast<ExpressionIdentifierNode *>(node->funcExpr)->val) == "startswith")
+	{
+		static std::string sStarts = "starts";
+		auto *call = new ExpressionFnCallNode(new ExpressionIdentifierNode(&sStarts), node->args[1], new std::vector<ExpressionNode *>{node->args[0]});
+		call->visit(this);
+		return;
+	}
+
 	if (!isObjectCall && !node->args.empty() && node->args.front()->NodeType() == ExpressionStringConstNode::NodeName)
 	{
 		static const std::unordered_map<std::string, std::string> gs1ListFns = {
