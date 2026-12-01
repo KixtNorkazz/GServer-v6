@@ -5,6 +5,7 @@
 #include <cstring>
 #include <unordered_map>
 #include "ast/Gs1Events.h"
+#include "visitors/ASTNodeVisitor.h"
 #include <unordered_set>
 #include <cassert>
 #include <cstdint>
@@ -118,6 +119,7 @@ void ParserContext::reset()
 	gs1Subs.clear();
 	gs1TextStore.clear();
 	gs1TextSet.clear();
+	gs1ActionFlags.clear();
 	switchCases = {};
 	stringTable = {};
 
@@ -380,6 +382,56 @@ static bool collectEventFlags(ExpressionNode *e, std::vector<std::string>& out)
 	return false;
 }
 
+namespace
+{
+class Gs1ActionFlagCollector : public ASTNodeVisitor
+{
+public:
+	std::unordered_set<std::string> flags;
+	int inCondition = 0;
+
+	void Visit(StatementIfNode *node) override
+	{
+		++inCondition;
+		if (node->expr) node->expr->visit(this);
+		--inCondition;
+		if (node->thenBlock) node->thenBlock->visit(this);
+		if (node->elseBlock) node->elseBlock->visit(this);
+	}
+
+	void Visit(ExpressionPostfixNode *node) override
+	{
+		if (node->nodes.size() == 1)
+		{
+			node->nodes.front()->visit(this);
+			return;
+		}
+		for (auto *n : node->nodes)
+			if (n != nullptr && n->NodeType() != ExpressionIdentifierNode::NodeName)
+				n->visit(this);
+	}
+
+	void Visit(ExpressionIdentifierNode *node) override
+	{
+		if (inCondition == 0 || node->val == nullptr) return;
+		std::string w = *node->val;
+		for (auto& ch : w) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+		if (w.size() <= 6 || !w.starts_with("action") || gs1EventFlagMap().contains(w)) return;
+		for (const char ch : w)
+			if (!(std::isalnum(static_cast<unsigned char>(ch)) || ch == '_')) return;
+		flags.insert(w);
+	}
+};
+
+std::string gs1EventFunction(const std::string& flag)
+{
+	if (const auto it = gs1EventFlagMap().find(flag); it != gs1EventFlagMap().end()) return it->second;
+	std::string name = flag.substr(6);
+	if (!name.empty()) name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+	return "onAction" + name;
+}
+}
+
 void ParserContext::setRootStatement(StatementBlock *block)
 {
 	programNode = block;
@@ -407,6 +459,29 @@ void ParserContext::setRootStatement(StatementBlock *block)
 		}
 		if (!events.empty())
 		{
+			Gs1ActionFlagCollector collector;
+			for (auto *n : block->statements)
+				if (n) n->visit(&collector);
+			for (const auto& flag : collector.flags)
+			{
+				bool assigned = false;
+				for (size_t pos = low.find(flag); pos != std::string::npos && !assigned; pos = low.find(flag, pos + 1))
+				{
+					size_t k = pos + flag.size();
+					if (k < low.size() && (std::isalnum(static_cast<unsigned char>(low[k])) || low[k] == '_')) continue;
+					while (k < low.size() && (low[k] == ' ' || low[k] == '\t')) ++k;
+					if (k + 1 < low.size() && ((low[k] == '=' && low[k + 1] != '=') || (std::strchr("+-*/", low[k]) && low[k + 1] == '=')))
+						assigned = true;
+				}
+				if (!assigned)
+				{
+					events.push_back(flag);
+					gs1ActionFlags.insert(flag);
+				}
+			}
+		}
+		if (!events.empty())
+		{
 			for (const char *always : {"created", "playerenters"})
 				if (std::find(events.begin(), events.end(), always) == events.end())
 					events.push_back(always);
@@ -417,7 +492,7 @@ void ParserContext::setRootStatement(StatementBlock *block)
 				auto *body = alloc<StatementBlock>();
 				for (auto *n : block->statements)
 					if (n) body->append(n);
-				const auto& fn = gs1EventFlags.at(flag);
+				const std::string fn = gs1EventFunction(flag);
 				auto *decl = alloc<StatementFnDeclNode>(saveString(fn.c_str(), static_cast<int>(fn.size())), nullptr, body);
 				decl->gs1Event = flag;
 				out.push_back(decl);

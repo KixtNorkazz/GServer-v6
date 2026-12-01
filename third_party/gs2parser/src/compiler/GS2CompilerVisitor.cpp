@@ -941,7 +941,7 @@ void GS2CompilerVisitor::Visit(ExpressionIdentifierNode *node)
 	{
 		std::string low = *node->val;
 		for (auto& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-		if (gs1EventFlagMap().contains(low))
+		if (gs1EventFlagMap().contains(low) || parserContext.isGs1ActionFlag(low))
 		{
 			byteCode.emit(opcode::OP_TYPE_NUMBER);
 			byteCode.emitDynamicNumber(low == _gs1Event ? 1 : 0);
