@@ -893,6 +893,13 @@ StatementNode * ParserContext::makeGs1Command(std::string *name, std::vector<Exp
 		delete list;
 		return assign;
 	}
+	if ((low == "set" || low == "unset") && list->size() == 1 && ((*list)[0]->NodeType() == ExpressionPostfixNode::NodeName || (*list)[0]->NodeType() == ExpressionIdentifierNode::NodeName))
+	{
+		auto *value = alloc<ExpressionConstantNode>(low == "set" ? ExpressionConstantNode::ConstantType::TRUE_T : ExpressionConstantNode::ConstantType::NULL_T);
+		auto *assign = alloc<ExpressionBinaryOpNode>((*list)[0], value, ExpressionOp::Assign, true);
+		delete list;
+		return assign;
+	}
 	auto call = alloc<ExpressionFnCallNode>(alloc<ExpressionIdentifierNode>(name), nullptr, list);
 	return alloc<ExpressionPostfixNode>(call);
 }

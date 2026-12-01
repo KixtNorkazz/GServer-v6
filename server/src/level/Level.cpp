@@ -1502,6 +1502,8 @@ void Level::sendNPCToPlayer(const std::shared_ptr<NPC>& npc, const std::shared_p
 			CString byteCodePacket = CString() >> (char)PLO_NPCBYTECODE >> (int)npc->id;
 			byteCodePacket.write(reinterpret_cast<const char*>(npc->getScript().getClientSideByteCode().data()), static_cast<int>(npc->getScript().getClientSideByteCode().size()));
 			player->sendRawPacket(byteCodePacket);
+			if (std::getenv("GS2_DEBUG") != nullptr)
+				log::printLine(log::script, "GS2 debug: npcbytecode npc {} ({} bytes) to {} in {}", static_cast<unsigned int>(npc->id), npc->getScript().getClientSideByteCode().size(), player->account.name, levelName);
 		}
 	}
 
