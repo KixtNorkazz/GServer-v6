@@ -32,6 +32,7 @@ HEXNUM		 [a-fA-F0-9]
 %x C_COMMENT
 %s GS1ARG
 %x GS1NAME
+%x GS1PLAY
 %x GS1TEXT
 
 %{
@@ -133,6 +134,16 @@ static int gs1TextIsExpr(const char *yt, int len)
 		if (yyextra->gs1Pending) { const int t = yyextra->gs1Pending; yyextra->gs1Pending = 0; if (t == ';') BEGIN(INITIAL); return t; }
 
 #[A-Za-z][A-Za-z0-9]*	{ yylval->sval = yyextra->saveString(yytext, yyleng); return T_IDENTIFIER; }
+<GS1PLAY>[ \t]+	{ }
+<GS1PLAY>[^ \t;}\n"#@(][^;}\n]*	{
+				int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t' || yytext[n - 1] == '\r')) --n;
+				std::string w(yytext, n); for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+				BEGIN(GS1ARG);
+				if (w.find('.') == std::string::npos || w.find_first_of("\"#@") != std::string::npos || w.starts_with("this") || w.starts_with("temp") || w.starts_with("player") || w.starts_with("client") || w.starts_with("server") || w.starts_with("params"))
+					yyless(0);
+				else { yyless(n); yylval->sval = yyextra->saveString(yytext, n); return T_STRCONSTANT; }
+			}
+<GS1PLAY>.|\n	{ BEGIN(GS1ARG); yyless(0); }
 <GS1NAME>[ \t]+	{ }
 <GS1NAME>[A-Za-z_][A-Za-z0-9_\-\.\/:%~?&=]*	{
 				BEGIN(GS1ARG);
@@ -435,15 +446,16 @@ static int gs1TextIsExpr(const char *yt, int len)
 					yyless(n); yylval->sval = yyextra->saveString(yytext, n); return T_IDENTIFIER;
 				}
 				yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1STRCMP; }
+(?i:addtiledef2?)[ \t]+\([A-Za-z0-9_]+\)[A-Za-z0-9_\-.][^;\n]*	{yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1RAWCMD;}
 (?i:addtiledef2?)[ \t]+[^;\n(][^;\n]*	{yylval->sval = yyextra->saveString(yytext, yyleng); return T_GS1RAWCMD;}
 (?i:setzoomeffect)/\.{DIGIT}	{yylval->sval = yyextra->saveString(yytext, yyleng); yyextra->gs1Braces = 0;
 	if (!gs1AtStatementStart(YY_CURRENT_BUFFER_LVALUE->yy_ch_buf, yytext)) return T_IDENTIFIER;
 	yyextra->gs1Cmd = "setzoomeffect"; yyextra->gs1ArgIdx = 0; yyextra->gs1Parens = 0; BEGIN(GS1ARG); return T_GS1CMD;}
-(?i:addstring|attachplayertoobj|changeimgcolors|changeimgmode|changeimgpart|changeimgvis|changeimgzoom|changezoom|deletestring|enablefeatures|freezeplayer|hideimg|hideimgs|hideplayer|hitcompu|hitnpc|hitplayer|insertstring|join|lay|lay2|loadmap|message|move|play|playersetani|playlooped|putbomb|putcomp|putexplosion|putexplosion2|puthorse|putleaps|putnpc|removeitem|removestring|replaceani|replacestring|say|say2|sendtonc|sendtorc|setani|setarray|setbeltcolor|setbody|setcharani|setchargender|setcharprop|setcoatcolor|setcoloreffect|seteffect|seteffectmode|setfocus|setgif|setgifpart|sethead|setimg|setimgpart|setlevel|setlevel2|setmap|setminimap|setplayerdir|setplayerprop|setshape|setshape2|setshield|setshoecolor|setskincolor|setsleevecolor|setstring|setsword|settimer|setzoomeffect|shootarrow|shootball|shootfireball|shootfireblast|shootnuke|showani|showani2|showimg|showimg2|showpoly|showpoly2|showstats|showtext|showtext2|sleep|stopsound|timereverywhere|tokenize|toweapons|triggeraction|wraptext|wraptext2)[ \t]+/[A-Za-z0-9_"'.\-#,] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; { std::string w(yytext, n); for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+(?i:addstring|attachplayertoobj|changeimgcolors|changeimgmode|changeimgpart|changeimgvis|changeimgzoom|changezoom|deletestring|enablefeatures|freezeplayer|hideimg|hideimgs|hideplayer|hitcompu|hitnpc|hitplayer|insertstring|join|lay|lay2|loadmap|message|move|play|playersetani|playlooped|putbomb|putcomp|putexplosion|putexplosion2|puthorse|putleaps|putnpc|removeitem|removestring|replaceani|replacestring|say|say2|sendtonc|sendtorc|setani|setarray|setbeltcolor|setbody|setcharani|setchargender|setcharprop|setcoatcolor|setcoloreffect|seteffect|seteffectmode|setfocus|setgif|setgifpart|setmusicvolume|sethead|setimg|setimgpart|setlevel|setlevel2|setmap|setminimap|setplayerdir|setplayerprop|setshape|setshape2|setshield|setshoecolor|setskincolor|setsleevecolor|setstring|setsword|settimer|setzoomeffect|shootarrow|shootball|shootfireball|shootfireblast|shootnuke|showani|showani2|showimg|showimg2|showpoly|showpoly2|showstats|showtext|showtext2|sleep|stopsound|timereverywhere|tokenize|toweapons|triggeraction|wraptext|wraptext2)[ \t]+/[A-Za-z0-9_"'.\-#,+] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; { std::string w(yytext, n); for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 	static const std::unordered_set<std::string> nameFirst = {"join", "loadmap", "play", "playersetani", "playlooped", "puthorse", "replaceani", "setani", "setcharani", "setgif", "setimg", "setlevel", "setlevel2", "showani"};
 	if (!gs1AtStatementStart(YY_CURRENT_BUFFER_LVALUE->yy_ch_buf, yytext)) { yyless(n); return T_IDENTIFIER; }
 	yyextra->gs1Cmd = w; yyextra->gs1ArgIdx = 0; yyextra->gs1Parens = 0;
-	if (nameFirst.contains(w)) BEGIN(GS1NAME); else BEGIN(GS1ARG); } return T_GS1CMD;}
+	if (w == "play" || w == "playlooped") BEGIN(GS1PLAY); else if (nameFirst.contains(w)) BEGIN(GS1NAME); else BEGIN(GS1ARG); } return T_GS1CMD;}
 (?i:blockagain|blockagainlocal|removetiledefs|canbecarried|canbepulled|canbepushed|cannotbecarried|cannotbepulled|cannotbepushed|destroy|detachplayer|disabledefmovement|disableweapons|dontblock|dontblocklocal|drawaslight|drawoverplayer|drawunderplayer|enabledefmovement|enablefeatures|enableweapons|followplayer|freezeplayer2|hide|hidelocal|hideplayer|hidesword|noplayerkilling|resetfocus|show|showcharacter|showlocal|showstats|stopmidi|stopsound|takeplayercarry|takeplayerhorse|throwcarry|toinventory|unfreezeplayer)[ \t]*/[ \t\r\n]*[;}] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; yyextra->gs1Cmd.clear(); BEGIN(GS1ARG); return T_GS1CMD0;}
 
 0x{HEXNUM}+			{yyextra->lastWasNumber = true; yylval->ival = std::stoul(yytext, nullptr, 16); return T_INT;}

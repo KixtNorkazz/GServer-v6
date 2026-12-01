@@ -964,6 +964,29 @@ bool ParserContext::parse(const std::string& source)
 					}
 				}
 			}
+			if ((ch == 'p' || ch == 'P') && (i == 0 || !(std::isalnum(static_cast<unsigned char>(source[i - 1])) || source[i - 1] == '_')))
+			{
+				size_t w = 0;
+				for (const char* kw : {"playlooped", "play"})
+				{
+					const size_t len = std::char_traits<char>::length(kw);
+					if (i + len < source.size() && (source[i + len] == ' ' || source[i + len] == '\t') && std::equal(kw, kw + len, source.begin() + static_cast<std::ptrdiff_t>(i),
+							[](char a, char b) { return a == std::tolower(static_cast<unsigned char>(b)); }))
+					{ w = len; break; }
+				}
+				if (w > 0)
+				{
+					size_t j = i + w;
+					while (j < source.size() && (source[j] == ' ' || source[j] == '\t')) ++j;
+					if (j < source.size() && std::string_view("\"#@(;}\r\n").find(source[j]) == std::string_view::npos)
+					{
+						const size_t e = source.find_first_of(";}\n", j);
+						if (e == std::string::npos) break;
+						i = e - 1;
+						continue;
+					}
+				}
+			}
 			if (ch == '\'')
 			{
 				size_t k = i + 1;
