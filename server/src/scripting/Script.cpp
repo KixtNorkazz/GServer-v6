@@ -809,6 +809,17 @@ static bool serverPartLooksLikeGs2(std::string_view src) noexcept
 	return std::regex_search(code.begin(), code.end(), methodCall);
 }
 
+static bool hasQuotedStringInCode(std::string_view src) noexcept
+{
+	for (size_t i = 0; i < src.size(); ++i)
+	{
+		if (src.compare(i, 2, "//") == 0) { while (i < src.size() && src[i] != '\n') ++i; continue; }
+		if (src.compare(i, 2, "/*") == 0) { const auto e = src.find("*/", i + 2); if (e == std::string_view::npos) return false; i = e + 1; continue; }
+		if (src[i] == '"') return true;
+	}
+	return false;
+}
+
 void Script::compileScript() noexcept
 {
 	m_client_compiled.reset();
@@ -866,6 +877,13 @@ void Script::compileScript() noexcept
 			m_server_compiled = npcServer->scripting.getCompiledServerScript(m_who, m_serverside_source, gs2::ScriptEngineGS2::EngineName);
 		if (m_server_compiled == nullptr)
 			m_server_compiled = npcServer->scripting.getCompiledServerScript(m_who, m_serverside_source);
+		if (m_server_compiled == nullptr && server->cached.serversideGS2.getValue() && !serverPartLooksLikeGs2(m_serverside_source)
+			&& hasQuotedStringInCode(m_serverside_source))
+		{
+			m_server_compiled = npcServer->scripting.getCompiledServerScript(m_who, m_serverside_source, gs2::ScriptEngineGS2::EngineName);
+			if (m_server_compiled != nullptr && std::getenv("GS2_DEBUG") != nullptr)
+				log::printLine(log::script, "GS2 debug: {} refused by the GS1 engine, runs in the GS2 VM (GS2 text in a GS1 server part)", m_who);
+		}
 		if (m_client_compiled != nullptr && m_client_compiled->identifier.empty())
 			m_client_compiled->identifier = m_who.empty() ? "(client:unnamed)" : m_who;
 		if (m_server_compiled != nullptr && m_server_compiled->identifier.empty())
