@@ -1331,6 +1331,16 @@ void GS2CompilerVisitor::Visit(ExpressionFnCallNode *node)
 		return;
 	}
 
+	if (!isObjectCall && node->args.size() == 2 && node->funcExpr != nullptr && node->funcExpr->NodeType() == ExpressionIdentifierNode::NodeName
+		&& lowerName(*static_cast<ExpressionIdentifierNode *>(node->funcExpr)->val) == "strcontains")
+	{
+		static std::string sPos = "pos";
+		auto *call = new ExpressionFnCallNode(new ExpressionIdentifierNode(&sPos), node->args[0], new std::vector<ExpressionNode *>{node->args[1]});
+		ExpressionBinaryOpNode atLeast(call, new ExpressionIntegerNode(0), ExpressionOp::GreaterThanOrEqual);
+		atLeast.visit(this);
+		return;
+	}
+
 	if (!isObjectCall && !node->args.empty() && node->args.front()->NodeType() == ExpressionStringConstNode::NodeName)
 	{
 		static const std::unordered_map<std::string, std::string> gs1ListFns = {
