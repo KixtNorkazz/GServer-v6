@@ -40,13 +40,15 @@ static bool gs1HasTextCode(const std::string& t)
 {
 	if (t.find('"') != std::string::npos) return false;
 	size_t at = std::string::npos;
-	for (const char *c : {"#v(", "#s(", "#t("}) at = std::min(at, t.find(c));
+	for (const char *c : {"#v(", "#s(", "#t(", "#e(", "#I("}) at = std::min(at, t.find(c));
 	if (at == std::string::npos) return false;
-	if (at == 0)
+	for (size_t k = at; k != std::string::npos && k < t.size(); k = t.find('#', k + 1))
 	{
-		int depth = 0; size_t j = 2;
+		if (k + 2 >= t.size() || t[k + 2] != '(' || std::string("vsteI").find(t[k + 1]) == std::string::npos) continue;
+		int depth = 0; size_t j = k + 2;
 		for (; j < t.size(); ++j) { if (t[j] == '(') ++depth; else if (t[j] == ')' && --depth == 0) break; }
-		if (j + 1 == t.size()) return false;
+		if (j >= t.size()) return false;
+		if (k == 0 && j + 1 == t.size()) return false;
 	}
 	return true;
 }
@@ -449,8 +451,8 @@ static int gs1TextIsExpr(const char *yt, int len)
 				std::string w(yytext, n); for (auto& ch : w) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 				yyless(n); yylval->sval = yyextra->saveString(yytext, n);
 				yyextra->gs1Braces = 0; yyextra->gs1Cmd = w; yyextra->gs1ArgIdx = 0; yyextra->gs1Parens = 0; BEGIN(GS1ARG); return T_GS1CMD; }
-(?i:strequals|strcontains|startswith)[ \t]*"("[ \t]*((#[A-Za-z][A-Za-z0-9]*|#t\(([0-9]+|[A-Za-z_][A-Za-z0-9_]*)\))[ \t]*,[ \t]*"/"?[^(),;"#@+/=<>\n \t]+([ \t]+[^(),;"#@+/=<>\n \t]+)*|"/"?[^(),;"#@+/=<>\n \t]+([ \t]+[^(),;"#@+/=<>\n \t]+)*[ \t]*,[ \t]*(#[A-Za-z][A-Za-z0-9]*|#t\(([0-9]+|[A-Za-z_][A-Za-z0-9_]*)\)))[ \t]*")"	{
-				const char *o = std::strchr(yytext, '('); const char *cm = std::strchr(o, ','); const char *cl = std::strrchr(yytext, ')');
+(?i:strequals|strcontains|startswith)[ \t]*"("[ \t]*((#[A-Za-z][A-Za-z0-9]*|#t\(([0-9]+|[A-Za-z_][A-Za-z0-9_]*)\)|#[eI]\([^()\n;"]*\))[ \t]*,[ \t]*"/"?[^(),;"#@+/=<>\n \t]+([ \t]+[^(),;"#@+/=<>\n \t]+)*|"/"?[^(),;"#@+/=<>\n \t]+([ \t]+[^(),;"#@+/=<>\n \t]+)*[ \t]*,[ \t]*(#[A-Za-z][A-Za-z0-9]*|#t\(([0-9]+|[A-Za-z_][A-Za-z0-9_]*)\)|#[eI]\([^()\n;"]*\)))[ \t]*")"	{
+				const char *o = std::strchr(yytext, '('); const char *cm = o + 1; for (int d = 0; *cm; ++cm) { if (*cm == '(') ++d; else if (*cm == ')') { if (d == 0) break; --d; } else if (*cm == ',' && d == 0) break; }   /* S4: the comma outside #e(...) */ const char *cl = std::strrchr(yytext, ')');
 				auto trimv = [](std::string x) { while (!x.empty() && (x.front() == ' ' || x.front() == '\t')) x.erase(x.begin()); while (!x.empty() && (x.back() == ' ' || x.back() == '\t')) x.pop_back(); return x; };
 				std::string a = trimv(std::string(o + 1, cm)), b = trimv(std::string(cm + 1, cl));
 				const std::string text = a.size() && a[0] == '#' ? b : a;

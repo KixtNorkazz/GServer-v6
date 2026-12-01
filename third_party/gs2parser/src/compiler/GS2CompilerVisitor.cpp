@@ -1118,6 +1118,33 @@ void GS2CompilerVisitor::Visit(ExpressionFnCallNode *node)
 		return;
 	}
 
+	if (!isObjectCall && node->funcExpr != nullptr && node->funcExpr->NodeType() == ExpressionIdentifierNode::NodeName)
+	{
+		const std::string& code = *static_cast<ExpressionIdentifierNode *>(node->funcExpr)->val;
+		if (code == "#e" && node->args.size() == 3)
+		{
+			static std::string sSubstring = "substring";
+			auto *call = new ExpressionFnCallNode(new ExpressionIdentifierNode(&sSubstring), node->args[2], new std::vector<ExpressionNode *>{node->args[0], node->args[1]});
+			call->visit(this);
+			return;
+		}
+		if (code == "#I" && node->args.size() == 2)
+		{
+			ExpressionPostfixNode *path;
+			if (node->args[0]->NodeType() == ExpressionPostfixNode::NodeName)
+			{
+				auto *src = static_cast<ExpressionPostfixNode *>(node->args[0]);
+				path = new ExpressionPostfixNode(src->nodes[0]);
+				for (size_t k = 1; k < src->nodes.size(); ++k) path->addNode(src->nodes[k]);
+			}
+			else
+				path = new ExpressionPostfixNode(node->args[0]);
+			path->addNode(new ExpressionArrayIndexNode(new std::vector<ExpressionNode *>{node->args[1]}));
+			path->visit(this);
+			return;
+		}
+	}
+
 	if (!isObjectCall && node->args.size() == 1 && node->funcExpr != nullptr && node->funcExpr->NodeType() == ExpressionIdentifierNode::NodeName
 		&& *static_cast<ExpressionIdentifierNode *>(node->funcExpr)->val == "#t")
 	{

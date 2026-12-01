@@ -518,7 +518,9 @@ StatementNode * ParserContext::makeGs1PropCommand(std::string *raw)
 ExpressionNode * ParserContext::makeGs1StrCompare(std::string *raw)
 {
 	const std::string& t = *raw;
-	const size_t open = t.find('('), comma = t.find(',', open), close = t.rfind(')');
+	const size_t open = t.find('('), close = t.rfind(')');
+	size_t comma = open + 1;
+	for (int d = 0; comma < close; ++comma) { if (t[comma] == '(') ++d; else if (t[comma] == ')') --d; else if (t[comma] == ',' && d == 0) break; }
 	std::string name = t.substr(0, open);
 	while (!name.empty() && (name.back() == ' ' || name.back() == '\t')) name.pop_back();
 	for (auto& ch : name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
@@ -540,6 +542,8 @@ ExpressionNode * ParserContext::makeGs1StrCompare(std::string *raw)
 			tok->addNode(alloc<ExpressionArrayIndexNode>(new std::vector<ExpressionNode *>{idx}));
 			return tok;
 		}
+		if (x.size() > 3 && x[0] == '#' && (x[1] == 'e' || x[1] == 'I') && x[2] == '(')
+			if (ExpressionNode *e = gs1ParseExpr(x); e != nullptr) return e;
 		if (!x.empty() && x[0] == '#') return alloc<ExpressionIdentifierNode>(saveString(x.c_str(), static_cast<int>(x.size())));
 		return alloc<ExpressionStringConstNode>(saveString(x.c_str(), static_cast<int>(x.size())));
 	};
@@ -940,6 +944,8 @@ ExpressionNode * ParserContext::gs1CodeValue(char code, const std::string& inner
 {
 	if (code == 's')
 		return gs1VarByName(inner);
+	if (code == 'e' || code == 'I')
+		return gs1ParseExpr(std::string("#") + code + "(" + inner + ")");
 	ExpressionNode *e = gs1ParseExpr(inner);
 	if (e == nullptr) return nullptr;
 	if (code == 't')
@@ -958,7 +964,7 @@ ExpressionNode * ParserContext::gs1SplitCodes(const std::string& text, bool name
 	auto flush = [&]() { if (!lit.empty()) { parts.push_back(alloc<ExpressionStringConstNode>(saveString(lit.c_str(), static_cast<int>(lit.size())))); lit.clear(); } };
 	for (size_t i = 0; i < text.size();)
 	{
-		if (text[i] == '#' && i + 2 < text.size() && (text[i + 1] == 'v' || text[i + 1] == 's' || text[i + 1] == 't') && text[i + 2] == '(')
+		if (text[i] == '#' && i + 2 < text.size() && (text[i + 1] == 'v' || text[i + 1] == 's' || text[i + 1] == 't' || text[i + 1] == 'e' || text[i + 1] == 'I') && text[i + 2] == '(')
 		{
 			size_t j = i + 3; int depth = 1;
 			while (j < text.size() && depth > 0) { if (text[j] == '(') ++depth; else if (text[j] == ')') --depth; if (depth > 0) ++j; }
@@ -988,7 +994,8 @@ ExpressionNode * ParserContext::gs1SplitCodes(const std::string& text, bool name
 
 ExpressionNode * ParserContext::gs1TextWithCodes(const std::string& raw)
 {
-	if (raw.find("#v(") == std::string::npos && raw.find("#s(") == std::string::npos && raw.find("#t(") == std::string::npos)
+	if (raw.find("#v(") == std::string::npos && raw.find("#s(") == std::string::npos && raw.find("#t(") == std::string::npos
+		&& raw.find("#e(") == std::string::npos && raw.find("#I(") == std::string::npos)
 		return nullptr;
 	return gs1SplitCodes(raw, false);
 }
