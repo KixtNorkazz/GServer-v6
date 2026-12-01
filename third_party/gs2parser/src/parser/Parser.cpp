@@ -878,6 +878,8 @@ StatementNode * ParserContext::makeGs1Command(std::string *name, std::vector<Exp
 
 	if ((low == "wraptext" && list->size() >= 3) || (low == "wraptext2" && list->size() >= 4))
 	{
+		auto& delims = (*list)[low == "wraptext" ? 1 : 2];
+		delims = alloc<ExpressionStrConcatNode>(alloc<ExpressionStringConstNode>(saveString(" ,", 2)), delims);
 		auto *wrapCall = alloc<ExpressionPostfixNode>(alloc<ExpressionFnCallNode>(alloc<ExpressionIdentifierNode>(saveString(low.c_str(), static_cast<int>(low.size()))), nullptr, list));
 		auto *set1 = alloc<ExpressionBinaryOpNode>(alloc<ExpressionIdentifierNode>(saveString("tokens", 6)), wrapCall, ExpressionOp::Assign, true);
 		auto *fnSize = alloc<ExpressionIdentifierNode>(saveString("size", 4)); fnSize->checkForReservedIdents = false;
