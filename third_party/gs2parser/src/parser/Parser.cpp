@@ -519,6 +519,16 @@ ExpressionNode * ParserContext::makeGs1StrCompare(std::string *raw)
 	const std::string first = trim(t.substr(open + 1, comma - open - 1));
 	const std::string second = trim(t.substr(comma + 1, close - comma - 1));
 	auto arg = [&](const std::string& x) -> ExpressionNode * {
+		if (x.size() > 4 && x[0] == '#' && x[1] == 't' && x[2] == '(' && x.back() == ')')
+		{
+			const std::string in = x.substr(3, x.size() - 4);
+			ExpressionNode *idx = std::all_of(in.begin(), in.end(), [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)); })
+				? static_cast<ExpressionNode *>(alloc<ExpressionIntegerNode>(std::atoi(in.c_str())))
+				: static_cast<ExpressionNode *>(alloc<ExpressionIdentifierNode>(saveString(in.c_str(), static_cast<int>(in.size()))));
+			auto *tok = alloc<ExpressionPostfixNode>(alloc<ExpressionIdentifierNode>(saveString("tokens", 6)));
+			tok->addNode(alloc<ExpressionArrayIndexNode>(new std::vector<ExpressionNode *>{idx}));
+			return tok;
+		}
 		if (!x.empty() && x[0] == '#') return alloc<ExpressionIdentifierNode>(saveString(x.c_str(), static_cast<int>(x.size())));
 		return alloc<ExpressionStringConstNode>(saveString(x.c_str(), static_cast<int>(x.size())));
 	};
@@ -829,6 +839,23 @@ StatementNode * ParserContext::makeGs1Command(std::string *name, std::vector<Exp
 	}
 	if (low == "setgif") *name = "setimg";
 	if (low == "setgifpart") *name = "setimgpart";
+
+	if ((low == "tokenize" && list->size() >= 1) || (low == "tokenize2" && list->size() >= 2))
+	{
+		ExpressionNode *text = low == "tokenize" ? (*list)[0] : (*list)[1];
+		auto *targs = new std::vector<ExpressionNode *>();
+		if (low == "tokenize2") targs->push_back((*list)[0]);
+		delete list;
+		auto *fnTok = alloc<ExpressionIdentifierNode>(saveString("tokenize", 8)); fnTok->checkForReservedIdents = false;
+		auto *tokCall = alloc<ExpressionPostfixNode>(alloc<ExpressionFnCallNode>(fnTok, text, targs));
+		auto *set1 = alloc<ExpressionBinaryOpNode>(alloc<ExpressionIdentifierNode>(saveString("tokens", 6)), tokCall, ExpressionOp::Assign, true);
+		auto *fnSize = alloc<ExpressionIdentifierNode>(saveString("size", 4)); fnSize->checkForReservedIdents = false;
+		auto *sizeCall = alloc<ExpressionPostfixNode>(alloc<ExpressionFnCallNode>(fnSize, alloc<ExpressionIdentifierNode>(saveString("tokens", 6)), new std::vector<ExpressionNode *>()));
+		auto *set2 = alloc<ExpressionBinaryOpNode>(alloc<ExpressionIdentifierNode>(saveString("tokenscount", 11)), sizeCall, ExpressionOp::Assign, true);
+		auto *block = alloc<StatementBlock>(set1);
+		block->append(set2);
+		return block;
+	}
 
 	if (low == "setstring" && list->size() >= 2 && ((*list)[0]->NodeType() == ExpressionPostfixNode::NodeName || (*list)[0]->NodeType() == ExpressionIdentifierNode::NodeName))
 	{

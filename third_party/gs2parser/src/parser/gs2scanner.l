@@ -419,7 +419,7 @@ static int gs1TextIsExpr(const char *yt, int len)
 				std::string w(yytext, n); for (auto& ch : w) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 				yyless(n); yylval->sval = yyextra->saveString(yytext, n);
 				yyextra->gs1Braces = 0; yyextra->gs1Cmd = w; yyextra->gs1ArgIdx = 0; yyextra->gs1Parens = 0; BEGIN(GS1ARG); return T_GS1CMD; }
-(?i:strequals|strcontains|startswith)[ \t]*"("[ \t]*(#[A-Za-z][A-Za-z0-9]*[ \t]*,[ \t]*"/"?[^(),;"#@+/=<>\n \t]+([ \t]+[^(),;"#@+/=<>\n \t]+)*|"/"?[^(),;"#@+/=<>\n \t]+([ \t]+[^(),;"#@+/=<>\n \t]+)*[ \t]*,[ \t]*#[A-Za-z][A-Za-z0-9]*)[ \t]*")"	{
+(?i:strequals|strcontains|startswith)[ \t]*"("[ \t]*((#[A-Za-z][A-Za-z0-9]*|#t\(([0-9]+|[A-Za-z_][A-Za-z0-9_]*)\))[ \t]*,[ \t]*"/"?[^(),;"#@+/=<>\n \t]+([ \t]+[^(),;"#@+/=<>\n \t]+)*|"/"?[^(),;"#@+/=<>\n \t]+([ \t]+[^(),;"#@+/=<>\n \t]+)*[ \t]*,[ \t]*(#[A-Za-z][A-Za-z0-9]*|#t\(([0-9]+|[A-Za-z_][A-Za-z0-9_]*)\)))[ \t]*")"	{
 				const char *o = std::strchr(yytext, '('); const char *cm = std::strchr(o, ','); const char *cl = std::strrchr(yytext, ')');
 				auto trimv = [](std::string x) { while (!x.empty() && (x.front() == ' ' || x.front() == '\t')) x.erase(x.begin()); while (!x.empty() && (x.back() == ' ' || x.back() == '\t')) x.pop_back(); return x; };
 				std::string a = trimv(std::string(o + 1, cm)), b = trimv(std::string(cm + 1, cl));

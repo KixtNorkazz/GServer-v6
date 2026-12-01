@@ -1110,6 +1110,16 @@ void GS2CompilerVisitor::Visit(ExpressionFnCallNode *node)
 			}
 	}
 
+	if (!isObjectCall && node->args.size() == 1 && node->funcExpr != nullptr && node->funcExpr->NodeType() == ExpressionIdentifierNode::NodeName
+		&& *static_cast<ExpressionIdentifierNode *>(node->funcExpr)->val == "#t")
+	{
+		static std::string sTokens = "tokens";
+		auto *path = new ExpressionPostfixNode(new ExpressionIdentifierNode(&sTokens));
+		path->addNode(new ExpressionArrayIndexNode(new std::vector<ExpressionNode *>{node->args[0]}));
+		path->visit(this);
+		return;
+	}
+
 	if (!isObjectCall && node->args.size() == 1)
 	{
 		std::string fn = node->funcExpr->toString();
