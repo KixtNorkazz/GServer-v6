@@ -1020,6 +1020,7 @@ PARAM_V_MC_e            : MC_e          { pushFunction("(RRS)"); }  -> type(MESS
 PARAM_V_MC_i            : MC_i          { pushFunction("(SP)"); }   -> type(MESSAGECODE);
 PARAM_V_MC_R            : MC_R          { pushFunction("(K)"); }    -> type(MESSAGECODE);
 PARAM_V_MC_Q            : MC_Q          { pushFunction("(SS)"); }   -> type(MESSAGECODE);
+PARAM_V_DASH            : '-' -> type(IDENTIFIER);
 PARAM_V_LITERAL         : LITERAL -> type(LITERAL);
 PARAM_V_RESERVEDCONSTANTS : RESERVEDCONSTANTS -> type(RESERVEDCONSTANTS);
 PARAM_V_IDENTIFIER        : IDENTIFIER -> type(IDENTIFIER);
