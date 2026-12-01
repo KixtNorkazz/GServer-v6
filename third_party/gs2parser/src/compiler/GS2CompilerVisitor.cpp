@@ -1,3 +1,4 @@
+#include <list>
 #include <vector>
 #include <string>
 #include <cctype>
@@ -1125,6 +1126,39 @@ void GS2CompilerVisitor::Visit(ExpressionFnCallNode *node)
 		path->addNode(new ExpressionArrayIndexNode(new std::vector<ExpressionNode *>{node->args[0]}));
 		path->visit(this);
 		return;
+	}
+
+	if (!isObjectCall && node->args.size() == 1 && node->funcExpr != nullptr && node->funcExpr->NodeType() == ExpressionIdentifierNode::NodeName
+		&& lowerName(*static_cast<ExpressionIdentifierNode *>(node->funcExpr)->val) == "keycode")
+	{
+		static std::string sGetKeyCode = "getkeycode";
+		static std::list<std::string> sChars;
+		ExpressionNode *a = node->args[0];
+		if (a->NodeType() == ExpressionPostfixNode::NodeName && static_cast<ExpressionPostfixNode *>(a)->nodes.size() == 1)
+			a = static_cast<ExpressionPostfixNode *>(a)->nodes[0];
+		std::string ch;
+		if (a->NodeType() == ExpressionIdentifierNode::NodeName && static_cast<ExpressionIdentifierNode *>(a)->val->size() == 1)
+			ch = *static_cast<ExpressionIdentifierNode *>(a)->val;
+		else if (a->NodeType() == ExpressionIntegerNode::NodeName && static_cast<ExpressionIntegerNode *>(a)->val >= 0 && static_cast<ExpressionIntegerNode *>(a)->val <= 9)
+			ch = std::to_string(static_cast<ExpressionIntegerNode *>(a)->val);
+		if (!ch.empty())
+		{
+			auto *text = new ExpressionStringConstNode(&sChars.emplace_back(ch));
+			text->parent = node;
+			node->args[0] = text;
+		}
+		auto *fn = new ExpressionIdentifierNode(&sGetKeyCode);
+		fn->parent = node;
+		node->funcExpr = fn;
+	}
+
+	if (!isObjectCall && node->args.empty() && node->funcExpr != nullptr && node->funcExpr->NodeType() == ExpressionIdentifierNode::NodeName
+		&& lowerName(*static_cast<ExpressionIdentifierNode *>(node->funcExpr)->val) == "stopsound")
+	{
+		static std::string sNoFile;
+		auto *empty = new ExpressionStringConstNode(&sNoFile);
+		empty->parent = node;
+		node->args.push_back(empty);
 	}
 
 	if (!isObjectCall && node->args.size() == 1)
