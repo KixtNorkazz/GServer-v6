@@ -898,6 +898,19 @@ void GS2CompilerVisitor::Visit(ExpressionIdentifierNode *node)
 		}
 	}
 
+	if (node->checkForReservedIdents && !node->isAssignment)
+	{
+		std::string low = *node->val;
+		for (auto& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+		if (low == "playerscount")
+		{
+			static std::string sPlayers = "players", sSize = "size";
+			auto *call = new ExpressionFnCallNode(new ExpressionIdentifierNode(&sSize), new ExpressionIdentifierNode(&sPlayers), new std::vector<ExpressionNode *>{});
+			call->visit(this);
+			return;
+		}
+	}
+
 	if (!_gs1Event.empty() && node->checkForReservedIdents && !node->isAssignment)
 	{
 		std::string low = *node->val;
