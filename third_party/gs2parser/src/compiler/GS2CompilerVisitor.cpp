@@ -881,6 +881,22 @@ void GS2CompilerVisitor::Visit(ExpressionIdentifierNode *node)
 		}
 	}
 
+	if (node->checkForReservedIdents)
+	{
+		std::string low = *node->val;
+		for (auto& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+		static std::string sPlayer = "player", sX = "x", sY = "y", sDir = "dir";
+		std::string *member = low == "playerx" ? &sX : low == "playery" ? &sY : low == "playerdir" ? &sDir : nullptr;
+		if (member)
+		{
+			auto *path = new ExpressionPostfixNode(new ExpressionIdentifierNode(&sPlayer));
+			path->addNode(new ExpressionIdentifierNode(member));
+			path->isAssignment = node->isAssignment;
+			path->visit(this);
+			return;
+		}
+	}
+
 	if (!_gs1Event.empty() && node->checkForReservedIdents && !node->isAssignment)
 	{
 		std::string low = *node->val;
