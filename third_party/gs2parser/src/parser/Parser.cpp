@@ -384,6 +384,15 @@ static bool collectEventFlags(ExpressionNode *e, std::vector<std::string>& out)
 
 namespace
 {
+const std::unordered_map<std::string, std::string>& gs1MoreEventFlags()
+{
+	static const std::unordered_map<std::string, std::string> m = {
+		{"exploded", "onExploded"}, {"waspelt", "onWasPelt"}, {"wasthrown", "onWasThrown"}, {"movementfinished", "onMovementFinished"},
+		{"playerendsreading", "onPlayerEndsReading"}, {"playertouchsother", "onPlayerTouchsOther"}, {"playerlaysitem", "onPlayerLaysItem"},
+		{"compusdied", "onCompusDied"}};
+	return m;
+}
+
 class Gs1ActionFlagCollector : public ASTNodeVisitor
 {
 public:
@@ -416,6 +425,7 @@ public:
 		if (inCondition == 0 || node->val == nullptr) return;
 		std::string w = *node->val;
 		for (auto& ch : w) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+		if (gs1MoreEventFlags().contains(w)) { flags.insert(w); return; }
 		if (w.size() <= 6 || !w.starts_with("action") || gs1EventFlagMap().contains(w)) return;
 		for (const char ch : w)
 			if (!(std::isalnum(static_cast<unsigned char>(ch)) || ch == '_')) return;
@@ -426,6 +436,7 @@ public:
 std::string gs1EventFunction(const std::string& flag)
 {
 	if (const auto it = gs1EventFlagMap().find(flag); it != gs1EventFlagMap().end()) return it->second;
+	if (const auto it = gs1MoreEventFlags().find(flag); it != gs1MoreEventFlags().end()) return it->second;
 	std::string name = flag.substr(6);
 	if (!name.empty()) name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
 	return "onAction" + name;
