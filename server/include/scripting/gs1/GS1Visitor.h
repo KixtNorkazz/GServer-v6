@@ -6,6 +6,7 @@
 #include <deque>
 #include <format>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -125,7 +126,7 @@ public:
 	[[a::inline]] const ScriptObject& popSource();
 	[[a::inline]] void pushSource(ScriptObject source);
 	[[a::inline]] auto sourceStack() const;
-	[[a::inline]] bool hasSleepStack() const;
+	[[a::inline]] bool hasSleepStack(const ScriptObject& source) const;
 	std::optional<ScriptObject> findNearestScriptObjectSourceFromStack(ScriptObjectType type) const;
 	GameVariableStore* findGameVariableStoreFromStack(ScriptObjectType type, int skip = 0) const;
 	GameVariableStore* getGameVariableStoreForStorageType(size_t type) const;
@@ -157,9 +158,14 @@ protected:
 	mutable GameVariableStore* m_serverStore = nullptr;
 	GameVariableStore* getServerStore() const;
 	std::deque<ScriptObject> m_currentSource;
-	std::deque<ScriptObject> m_sleepCurrentSource;
 	std::vector<std::pair<antlr4::tree::ParseTree*, size_t>> m_callStack;
-	std::vector<std::pair<antlr4::tree::ParseTree*, size_t>> m_sleepCallStack;
+
+	struct SleepState
+	{
+		std::deque<ScriptObject> currentSource;
+		std::vector<std::pair<antlr4::tree::ParseTree*, size_t>> callStack;
+	};
+	std::map<ScriptObject, SleepState> m_sleepStates;
 
 protected:
 	std::any safeVisit(antlr4::tree::ParseTree* node);
@@ -413,9 +419,10 @@ inline auto GS1Visitor::sourceStack() const
 	return sources;
 }
 
-inline bool GS1Visitor::hasSleepStack() const
+inline bool GS1Visitor::hasSleepStack(const ScriptObject& source) const
 {
-	return !m_sleepCallStack.empty();
+	const auto state = m_sleepStates.find(source);
+	return state != m_sleepStates.end() && !state->second.callStack.empty();
 }
 
 //----------------------------

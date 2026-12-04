@@ -27,3 +27,46 @@ vcpkg_installed/
 CMakeSettings.json
 
 GAERVER.md
+
+# Local-only files (notes, logs, backups, tools, client and server data) stay out of the repository.
+# Only the entries below are tracked at the top level.
+/*
+!/.clang-format
+!/.clang-tidy
+!/.dockerignore
+!/.editorconfig
+!/.gitattributes
+!/.gitignore
+!/CMakeLists.txt
+!/CMakePresets.json
+!/Catch_tests/
+!/Docker.md
+!/JenkinsEnv.json
+!/Jenkinsfile
+!/LICENSE.md
+!/README.md
+!/bin/
+!/cmake/
+!/cpp.hint
+!/docker/
+!/docs/
+!/entrypoint.sh
+!/gs2emu.ico
+!/my.rc.in
+!/server/
+!/third_party/
+!/vcpkg-overlays/
+!/vcpkg.json
+
+# Never tracked anywhere in the tree.
+*.log
+*.orig
+*.rej
+*.bak
+*.before-*
+*~
+__pycache__/
+*.pyc
+.claude/
+CLAUDE.md
+docs/*20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]*

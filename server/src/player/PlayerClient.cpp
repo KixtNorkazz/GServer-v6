@@ -1361,6 +1361,9 @@ bool PlayerClient::warp(const std::shared_ptr<Level>& level, const PixelPosition
 		return true;
 	}
 
+	if (getAttachedNPC() != 0)
+		sendPropsFromResults(setPropWith<PlayerProp::ATTACHNPCID>(props::SetBy::SERVER, static_cast<NPCID>(0), 0_ui8));
+
 	// Set the player's position.
 	account.character.localPixelX = localPosition.x();
 	account.character.localPixelY = localPosition.y();
@@ -1941,6 +1944,21 @@ void PlayerClient::sendSignMessage(std::string message)
 
 ///////////////////////////////////////////////////////////////////////////////
 
+PixelPosition PlayerClient::getTouchPosition() const
+{
+	auto position = getGlobalPosition();
+	if (const auto attached = getAttachedNPC(); attached != 0)
+	{
+		if (const auto npc = m_server->getNPC(attached); npc != nullptr && npc->getLevel() == getLevel())
+		{
+			const auto origin = npc->character.getGlobalPosition();
+			position.x() = origin.x() + account.character.localPixelX;
+			position.y() = origin.y() + account.character.localPixelY;
+		}
+	}
+	return position;
+}
+
 void PlayerClient::testForTouch(SetResults& result, uint8_t movementDirection)
 {
 	if (!m_server->hasNPCServer())
@@ -1963,7 +1981,7 @@ void PlayerClient::testForTouch(SetResults& result, uint8_t movementDirection)
 	static PixelPosition touchTest[] = {{24, 16 - 1}, {0, 32}, {24, 56}, {48, 32}};
 
 	// Get the bounding box to test with.
-	PixelRectangleArea testBox{getGlobalPosition().translate(touchTest[movementDirection].x(), touchTest[movementDirection].y()), {0, 0, 48}};
+	PixelRectangleArea testBox{getTouchPosition().translate(touchTest[movementDirection].x(), touchTest[movementDirection].y()), {0, 0, 48}};
 	if (m_server->cached.playerTouchesMeNoZ.getValue())
 	{
 		// If the server is set to ignore Z axis for touch, do so by providing a box of max length in the Z axis.
@@ -2042,7 +2060,7 @@ bool PlayerClient::testForLinks(SetResults& result, const uint8_t movementDirect
 		return false;
 
 	// Test for links.
-	const PixelPosition testPos = getGlobalPosition().translate(touchTest[movementDirection].x(), touchTest[movementDirection].y());
+	const PixelPosition testPos = getTouchPosition().translate(touchTest[movementDirection].x(), touchTest[movementDirection].y());
 	const TilePosition testPosTiles = toTilePosition(testPos);
 	if (const auto linkTouched = level->getLink(testPosTiles, map != nullptr); linkTouched.has_value())
 	{

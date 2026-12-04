@@ -115,6 +115,7 @@ void ParserContext::reset()
 	cleanup();
 
 	// Reset our tables
+	functionNames.clear();
 	constantsTable = {};
 	gs1Subs.clear();
 	gs1TextStore.clear();
@@ -687,6 +688,7 @@ StatementNode * ParserContext::makeGs1Command(std::string *name, std::vector<Exp
 	auto list = new std::vector<ExpressionNode *>();
 	if (args)
 	{
+		const size_t givenArgs = args->size();
 		while (!args->empty() && args->back() == nullptr)
 			args->pop_back();
 		static const std::unordered_map<std::string, std::string> gs1Prototypes = {
@@ -905,6 +907,8 @@ StatementNode * ParserContext::makeGs1Command(std::string *name, std::vector<Exp
 		std::string lowName = *name;
 		for (auto& ch : lowName) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 		const auto proto = gs1Prototypes.find(lowName);
+		if ((lowName == "setcharani" && givenArgs == 1) || (lowName == "setcoloreffect" && givenArgs == 5))
+			addParserError("wrong number of arguments for " + lowName);
 		size_t position = 0;
 		for (auto *arg : *args)
 		{
@@ -1204,6 +1208,26 @@ ExpressionNode * ParserContext::makeGs1SCode(std::string *raw)
 	return alloc<ExpressionStringConstNode>(saveString(t.c_str(), static_cast<int>(t.size())));
 }
 
+StatementNode * ParserContext::commaStatement(std::vector<ExpressionNode *> *first, ExpressionNode *last)
+{
+	auto *block = alloc<StatementBlock>();
+	for (ExpressionNode *part : *first)
+	{
+		if (part != nullptr && part->NodeType() == ExpressionFnObject::NodeName)
+			addParserError("unexpected function in a statement");
+		block->append(part);
+	}
+	delete first;
+	block->append(last);
+	return block;
+}
+
+void ParserContext::declareFunction(const std::string& name)
+{
+	if (!functionNames.insert(name).second)
+		addParserError(std::format("function {} redefined", name));
+}
+
 void ParserContext::addParserError(const std::string& errmsg)
 {
 	assert(inputStringPtr != nullptr);
@@ -1290,84 +1314,18 @@ bool ParserContext::parse(const std::string& source)
 		}
 		if (inBlock) withEnd += "*/";
 	}
-	withEnd += "\n;\n";
 	{
-		int depth = 0;
+		char lastCode = 0;
+		bool inComment = false;
 		for (size_t i = 0; i < source.size(); ++i)
 		{
-			const char ch = source[i];
-			if (ch == '/' && i + 1 < source.size() && source[i + 1] == '/') { i = source.find('\n', i); if (i == std::string::npos) break; continue; }
-			if (ch == '/' && i + 1 < source.size() && source[i + 1] == '*') { i = source.find("*/", i + 2); if (i == std::string::npos) break; ++i; continue; }
-			if ((ch == 's' || ch == 'S' || ch == 'm' || ch == 'M') && (i == 0 || !(std::isalnum(static_cast<unsigned char>(source[i - 1])) || source[i - 1] == '_')))
-			{
-				size_t w = 0;
-				for (const char* kw : {"say2", "message"})
-				{
-					const size_t len = std::char_traits<char>::length(kw);
-					if (i + len <= source.size() && std::equal(kw, kw + len, source.begin() + static_cast<std::ptrdiff_t>(i),
-							[](char a, char b) { return a == std::tolower(static_cast<unsigned char>(b)); }))
-						w = len;
-				}
-				size_t j = i + w;
-				if (w > 0 && j < source.size() && std::isspace(static_cast<unsigned char>(source[j])))
-				{
-					while (j < source.size() && std::isspace(static_cast<unsigned char>(source[j]))) ++j;
-					bool gs2String = false;
-					if (j < source.size() && source[j] == '"')
-					{
-						size_t k = j + 1; while (k < source.size() && source[k] != '"') k += source[k] == '\\' ? 2 : 1;
-						size_t r = k + 1; while (r < source.size() && std::isspace(static_cast<unsigned char>(source[r]))) ++r;
-						gs2String = k < source.size() && r < source.size() && (source[r] == ';' || source[r] == '}' || source[r] == '@');
-					}
-					size_t semi = gs2String ? std::string::npos : source.find_first_of(";}", j);
-					if (semi != std::string::npos && source[semi] == '}') --semi;
-					if (j < source.size() && semi != std::string::npos && std::string_view(";+%&|@}").find(source[j]) == std::string_view::npos)
-					{
-						i = semi;
-						continue;
-					}
-				}
-			}
-			if ((ch == 'p' || ch == 'P') && (i == 0 || !(std::isalnum(static_cast<unsigned char>(source[i - 1])) || source[i - 1] == '_')))
-			{
-				size_t w = 0;
-				for (const char* kw : {"playlooped", "play"})
-				{
-					const size_t len = std::char_traits<char>::length(kw);
-					if (i + len < source.size() && (source[i + len] == ' ' || source[i + len] == '\t') && std::equal(kw, kw + len, source.begin() + static_cast<std::ptrdiff_t>(i),
-							[](char a, char b) { return a == std::tolower(static_cast<unsigned char>(b)); }))
-					{ w = len; break; }
-				}
-				if (w > 0)
-				{
-					size_t j = i + w;
-					while (j < source.size() && (source[j] == ' ' || source[j] == '\t')) ++j;
-					if (j < source.size() && std::string_view("\"#@(;}\r\n").find(source[j]) == std::string_view::npos)
-					{
-						const size_t e = source.find_first_of(";}\n", j);
-						if (e == std::string::npos) break;
-						i = e - 1;
-						continue;
-					}
-				}
-			}
-			if (ch == '\'')
-			{
-				size_t k = i + 1;
-				while (k < source.size() && source[k] != '\'' && source[k] != '\n') k += source[k] == '\\' ? 2 : 1;
-				if (k >= source.size() || source[k] != '\'') continue;
-			}
-			if (ch == '"' || ch == '\'')
-			{
-				for (++i; i < source.size() && source[i] != ch && source[i] != '\n'; ++i)
-					if (source[i] == '\\') ++i;
-				continue;
-			}
-			if (ch == '{') ++depth;
-			else if (ch == '}' && depth > 0) --depth;
+			const bool hasNext = i + 1 < source.size();
+			if (inComment) { if (hasNext && source[i] == '*' && source[i + 1] == '/') { inComment = false; ++i; } continue; }
+			if (hasNext && source[i] == '/' && source[i + 1] == '/') { i = source.find('\n', i); if (i == std::string::npos) break; continue; }
+			if (hasNext && source[i] == '/' && source[i + 1] == '*') { inComment = true; ++i; continue; }
+			if (!std::isspace(static_cast<unsigned char>(source[i]))) lastCode = source[i];
 		}
-		if (depth > 0 && depth < 16)
-			withEnd += std::string(static_cast<size_t>(depth), '}') + "\n";
+		withEnd += (lastCode != '}' && lastCode != ';') ? "\n;\n" : "\n";
 	}
 	flattenCaseBlocks(withEnd);
 	buffer = yy_scan_string(withEnd.c_str(), scanner);

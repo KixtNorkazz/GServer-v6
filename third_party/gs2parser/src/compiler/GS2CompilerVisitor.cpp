@@ -1334,8 +1334,10 @@ void GS2CompilerVisitor::Visit(ExpressionFnCallNode *node)
 	if (!isObjectCall && node->args.size() == 2 && node->funcExpr != nullptr && node->funcExpr->NodeType() == ExpressionIdentifierNode::NodeName
 		&& lowerName(*static_cast<ExpressionIdentifierNode *>(node->funcExpr)->val) == "strcontains")
 	{
-		static std::string sPos = "pos";
-		auto *call = new ExpressionFnCallNode(new ExpressionIdentifierNode(&sPos), node->args[0], new std::vector<ExpressionNode *>{node->args[1]});
+		static std::string sPos = "pos", sLower = "lowercase";
+		auto *lowStr = new ExpressionFnCallNode(new ExpressionIdentifierNode(&sLower), nullptr, new std::vector<ExpressionNode *>{node->args[0]});
+		auto *lowPart = new ExpressionFnCallNode(new ExpressionIdentifierNode(&sLower), nullptr, new std::vector<ExpressionNode *>{node->args[1]});
+		auto *call = new ExpressionFnCallNode(new ExpressionIdentifierNode(&sPos), lowStr, new std::vector<ExpressionNode *>{lowPart});
 		ExpressionBinaryOpNode atLeast(call, new ExpressionIntegerNode(0), ExpressionOp::GreaterThanOrEqual);
 		atLeast.visit(this);
 		return;

@@ -69,7 +69,7 @@ class ParserContext
 	public:
 		int lineNumber;
 		int gs1Braces = 0;
-		bool lastWasNumber = false;
+		bool gs1AfterList = false;
 		std::string gs1Cmd;
 		int gs1ArgIdx = 0;
 		int gs1Parens = 0;
@@ -98,6 +98,8 @@ class ParserContext
 		ExpressionNode * gs1VarByName(const std::string& name);
 		ExpressionNode * makeGs1SCode(std::string *raw);
 		StatementNode * orEmpty(StatementNode *body) { return body ? body : static_cast<StatementNode *>(alloc<StatementBlock>()); }
+		StatementNode * commaStatement(std::vector<ExpressionNode *> *first, ExpressionNode *last);
+		void declareFunction(const std::string& name);
 		ExpressionBinaryOpNode * makeAssign(ExpressionNode *left, ExpressionNode *right);
 		void addConstant(const std::string& ident, ExpressionIdentifierNode *node);
 		void addConstant(const std::string& ident, ExpressionNode *node);
@@ -154,6 +156,7 @@ class ParserContext
 		bool failed;
 		const std::string *inputStringPtr;
 		size_t lambdaFunctionCount;
+		std::unordered_set<std::string> functionNames;
 		std::unordered_map<std::string, ExpressionNode *> constantsTable;
 		std::unordered_map<std::string, std::shared_ptr<std::string>> stringTable;
 		std::stack<SwitchCaseState> switchCases;

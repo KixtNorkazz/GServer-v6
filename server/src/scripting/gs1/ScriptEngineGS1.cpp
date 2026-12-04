@@ -169,6 +169,46 @@ Character* getCharacterFromSource(const ScriptObject& source, std::optional<int6
 
 ////////////////////////////////////////////////////////////////////////////////
 
+
+static antlr4::Token* findUnresolvedContinue(antlr4::tree::ParseTree* node)
+{
+	if (const auto flow = dynamic_cast<GS1Parser::FlowContinueContext*>(node); flow != nullptr)
+	{
+		for (auto parent = flow->parent; parent != nullptr; parent = parent->parent)
+		{
+			if (dynamic_cast<GS1Parser::StatementForContext*>(parent) != nullptr || dynamic_cast<GS1Parser::StatementWhileContext*>(parent) != nullptr)
+				return nullptr;
+		}
+		return flow->getStart();
+	}
+
+	for (const auto child : node->children)
+	{
+		if (const auto token = findUnresolvedContinue(child); token != nullptr)
+			return token;
+	}
+	return nullptr;
+}
+
+static antlr4::Token* findAssignmentWithoutSemicolon(antlr4::tree::ParseTree* node, antlr4::CommonTokenStream& tokens)
+{
+	if (const auto statement = dynamic_cast<GS1Parser::StatementContext*>(node); statement != nullptr && statement->children.size() == 2)
+	{
+		const auto end = dynamic_cast<antlr4::tree::TerminalNode*>(statement->children[1]);
+		if (dynamic_cast<GS1Parser::AssignmentStatementContext*>(statement->children[0]) != nullptr && end != nullptr
+			&& end->getSymbol()->getType() == GS1Parser::END && end->getSymbol()->getText().empty())
+			return tokens.get(end->getSymbol()->getTokenIndex() + 1);
+	}
+
+	for (const auto child : node->children)
+	{
+		if (const auto token = findAssignmentWithoutSemicolon(child, tokens); token != nullptr)
+			return token;
+	}
+	return nullptr;
+}
+
+
 GS1ScriptWrapper::GS1ScriptWrapper(const std::string_view who, const std::string_view script, const ScriptEngineGS1* engine)
 {
 	errorListenerLexer = std::make_shared<GS1ErrorListener>("lexing", who);
@@ -179,7 +219,7 @@ GS1ScriptWrapper::GS1ScriptWrapper(const std::string_view who, const std::string
 	if (source.find("elseif") != std::string::npos)
 		source = std::regex_replace(source, std::regex{R"(\belseif\b)"}, "else if");
 	if (source.find("#P(") != std::string::npos)
-		source = std::regex_replace(source, std::regex{R"(#P\(([0-9])\))"}, "#P$1");
+		source = std::regex_replace(source, std::regex{R"(#P\(([0-9]|[12][0-9]|30)\))"}, "#P$1");
 	if (source.find("#ATTR") != std::string::npos)
 		source = std::regex_replace(source, std::regex{R"(#ATTR([1-9]|[12][0-9]|30)\b)"}, "#P$1");
 	if (source.find("(\"") != std::string::npos)
@@ -193,7 +233,6 @@ GS1ScriptWrapper::GS1ScriptWrapper(const std::string_view who, const std::string
 		if (opens > closes)
 			source += "\n*/";
 	}
-	source = std::regex_replace(source, std::regex{R"(if\s*\([^()]*\)\s*$)"}, "");
 
 	input = std::make_shared<antlr4::ANTLRInputStream>();
 	input->load(source.data(), source.length(), true);
@@ -268,6 +307,16 @@ GS1ScriptWrapper::GS1ScriptWrapper(const std::string_view who, const std::string
 		parser->setErrorHandler(std::make_shared<antlr4::DefaultErrorStrategy>());
 		program = parser->program();
 	}
+
+	const auto refuse = [this](antlr4::Token* token, const std::string& message)
+	{
+		antlr4::ANTLRErrorListener& listener = *errorListenerParser;
+		listener.syntaxError(parser.get(), token, token->getLine(), token->getCharPositionInLine(), message, nullptr);
+	};
+	if (const auto token = findUnresolvedContinue(program); token != nullptr)
+		refuse(token, "unresolved continue");
+	if (const auto token = findAssignmentWithoutSemicolon(program, *tokens); token != nullptr)
+		refuse(token, "missing semicolon");
 
 #ifdef DEBUG
 	//if (who == "MoveTester")
@@ -405,7 +454,7 @@ bool ScriptEngineGS1::execute(ScriptEvent& event, std::vector<ScriptEventType>* 
 
 	// If the event is not in the NPC script, don't bother executing it.
 	// We always allow CREATED and INITIALIZED events to fully process the script, along with TIMEOUT (when we have a sleep stack).
-	if (!hasCreated && !hasInitialized && (event.type != ScriptEventType::TIMEOUT || !wrapper->visitor->hasSleepStack()))
+	if (!hasCreated && !hasInitialized && (event.type != ScriptEventType::TIMEOUT || !wrapper->visitor->hasSleepStack(source)))
 	{
 		const auto& eventName = determineEventName(event);
 		bool hasEvent = wrapper->parser->identifiers.contains(eventName) || wrapper->parser->identifiers.contains(string::toLower(eventName));

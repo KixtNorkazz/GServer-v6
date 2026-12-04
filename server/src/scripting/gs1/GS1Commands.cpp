@@ -50,6 +50,7 @@
 #include <scripting/gs1/ScriptEngineGS1.h>
 #include <utilities/CommonTypes.h>
 #include <utilities/Extents.h>
+#include <utilities/ImageSize.h>
 #include <utilities/Log.h>
 #include <utilities/PropertySerializers.h>
 #include <utilities/StringUtils.h>
@@ -741,7 +742,6 @@ void fn_attachplayertoobj(GS1Visitor* visitor, const std::vector<GS1ScriptValue*
 }
 
 // blockagain;
-// Enables collision.
 void fn_blockagain(GS1Visitor* visitor, const std::vector<GS1ScriptValue*>& arguments)
 {
 	if (const auto source = visitor->findNearestScriptObjectSourceFromStack(ScriptObjectType::NPC); source.has_value())
@@ -751,6 +751,8 @@ void fn_blockagain(GS1Visitor* visitor, const std::vector<GS1ScriptValue*>& argu
 		{
 			const uint8_t blockFlags = npc->blockFlags & ~PROPID(NPCBlockFlags::NOBLOCK);
 			npc->setPropWith<NPCProp::BLOCKFLAGS>(SetBy::SERVER, blockFlags);
+			const uint8_t visFlags = npc->visFlags & ~(PROPID(NPCVisFlags::DRAWOVERPLAYER) | PROPID(NPCVisFlags::DRAWUNDERPLAYER));
+			npc->setPropWith<NPCProp::VISFLAGS>(SetBy::SERVER, visFlags);
 		}
 	}
 }
@@ -2591,7 +2593,14 @@ void fn_setimgpart(GS1Visitor* visitor, const std::vector<GS1ScriptValue*>& argu
 		{
 			npc->setPropWith<NPCProp::IMAGE>(SetBy::SERVER, filename);
 			npc->setPropWith<NPCProp::IMAGEPART>(SetBy::SERVER, x, y, width, height);
-			npc->shape = {width, height};
+			if (width == 0 && height == 0)
+			{
+				if (const auto* info = server->getFileSystem().infoi(fs::FileCategory::ALL, filename); info != nullptr)
+					if (const auto [w, h] = utilities::imageFileSize(info->file); w > 0 && h > 0)
+						npc->shape = {w, h};
+			}
+			else
+				npc->shape = {width, height};
 		}
 	}
 }

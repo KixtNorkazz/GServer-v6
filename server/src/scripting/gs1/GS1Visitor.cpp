@@ -707,15 +707,13 @@ void GS1Visitor::execute(const ScriptEvent& event, const ScriptObject& source, G
 	m_serverStore = getGameVariableStoreFromSource(source::FromServer());
 
 	// Check for a sleep resume.
-	// Sleeping scripts use the timeout event to resume themselves.
-	if (event.type == ScriptEventType::TIMEOUT && !m_sleepCallStack.empty())
+	if (event.type == ScriptEventType::TIMEOUT && hasSleepStack(source))
 	{
-		m_callStack = std::move(m_sleepCallStack);
-		m_sleepCallStack.clear();
+		auto sleeping = m_sleepStates.extract(source);
+		m_callStack = std::move(sleeping.mapped().callStack);
 		startNode = m_callStack.back().first;
 
-		m_currentSource = std::move(m_sleepCurrentSource);
-		m_sleepCurrentSource.clear();
+		m_currentSource = std::move(sleeping.mapped().currentSource);
 	}
 
 	// Execute!
@@ -745,13 +743,13 @@ void GS1Visitor::execute(const ScriptEvent& event, const ScriptObject& source, G
 	}
 	catch (const sleep_exception&)
 	{
-		// Save the call stack.
 		// We do it here because the sleep exception may get caught in multiple blocks in the visitor.
-		m_sleepCallStack = std::move(m_callStack);
+		auto& sleeping = m_sleepStates[m_originalSource];
+		sleeping.callStack = std::move(m_callStack);
 		m_callStack.clear();
 
-		m_sleepCurrentSource = std::move(m_currentSource);
-		m_sleepCurrentSource.push_back(m_event->initiator);
+		sleeping.currentSource = std::move(m_currentSource);
+		sleeping.currentSource.push_back(m_event->initiator);
 		m_currentSource.clear();
 	}
 	catch (...)
@@ -1101,10 +1099,7 @@ std::any GS1Visitor::visitStatementAssignment(GS1Parser::StatementAssignmentCont
 	// Special case for assigning a value to "timeout", which erases any existing sleep call stack.
 	// Source: npcprogramming.doc, section 5.4.
 	if (op.value() == GS1Parser::OP_ASSIGN && left->name == "timeout")
-	{
-		m_sleepCallStack.clear();
-		m_sleepCurrentSource.clear();
-	}
+		m_sleepStates.erase(m_originalSource);
 
 	const double leftD = left->getCopy<double>().value_or(0.0);
 

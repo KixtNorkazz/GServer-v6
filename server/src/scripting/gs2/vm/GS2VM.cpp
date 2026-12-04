@@ -155,16 +155,52 @@ double num(const Value& v)
 	return 0.0;
 }
 
+static double v6Int(double x)
+{
+	const double y = x + 0.0001;
+	if (!(y >= -2147483648.0 && y < 2147483648.0)) return -2147483648.0;
+	return std::floor(y);
+}
+
+struct V6Parts
+{
+	bool negative = false;
+	long long whole = 0;
+	long long frac9 = 0;
+};
+
+static V6Parts v6Parts(double d)
+{
+	V6Parts p;
+	if (std::isnan(d)) return p;
+	p.negative = d < 0;
+	const double a = std::abs(d);
+	if (a >= 2147483647.0) { p.whole = 2147483647; return p; }
+	const double whole = std::floor(a);
+	p.whole = static_cast<long long>(whole);
+	p.frac9 = static_cast<long long>(std::floor((a - whole) * 1e9));
+	if (p.frac9 % 1000 == 999 && ++p.frac9 >= 1000000000) { p.frac9 = 0; ++p.whole; }
+	return p;
+}
+
+static std::string v6Fixed(double d)
+{
+	const V6Parts p = v6Parts(d);
+	std::string s = std::format("{}", p.whole);
+	if (p.frac9 > 0)
+	{
+		auto f = std::format("{:09}", p.frac9);
+		while (f.back() == '0') f.pop_back();
+		s += "." + f;
+	}
+	return p.negative && s != "0" ? "-" + s : s;
+}
+
 std::string numText(double d)
 {
-	if (std::isnan(d) || std::isinf(d))
-		return "0";
-	if (d == std::floor(d) && std::abs(d) < 1e15)
-		return std::format("{}", static_cast<long long>(d));
-	auto s = std::format("{:.5f}", d);
-	while (!s.empty() && s.back() == '0') s.pop_back();
-	if (!s.empty() && s.back() == '.') s.pop_back();
-	return s;
+	if (std::isnan(d) || std::isinf(d)) return "0";
+	if (static_cast<float>(std::abs(d)) <= 0.0001f) return "0";
+	return v6Fixed(d);
 }
 
 std::string text(const Value& v)
@@ -259,42 +295,122 @@ bool equal(const Value& a0, const Value& b0)
 	return x == y || std::abs(x - y) <= 1e-7 + 1e-12 * std::max(std::abs(x), std::abs(y));
 }
 
+static bool sameItem(const Value& a, const Value& b)
+{
+	if (a.isStr() && b.isStr()) return a.strRaw() == b.strRaw();
+	return equal(a, b);
+}
+
+static std::string formatOne(char c, bool left, bool plus, bool alt, int width, int prec, const Value& v)
+{
+	std::string s;
+	auto padded = [](std::string digits, int least) {
+		if (least > 0 && static_cast<int>(digits.size()) < least) digits.insert(0, static_cast<size_t>(least) - digits.size(), '0');
+		return digits;
+	};
+	if (c == 'd' || c == 'i' || c == 'u')
+	{
+		const double n = v6Int(num(v));
+		if (n == -2147483648.0) s = "-";
+		else s = (n < 0 ? "-" : plus ? "+" : "") + padded(std::format("{}", static_cast<long long>(std::abs(n))), prec);
+	}
+	else if (c == 'x' || c == 'X')
+	{
+		const auto n = static_cast<uint32_t>(static_cast<int32_t>(v6Int(num(v))));
+		s = padded(c == 'x' ? std::format("{:x}", n) : std::format("{:X}", n), prec);
+		if (alt) s = (c == 'x' ? "0x" : "0X") + s;
+	}
+	else if (c == 'c')
+	{
+		return std::string(1, static_cast<char>(static_cast<long long>(v6Int(num(v))) & 255));
+	}
+	else if (c == 'f')
+	{
+		const double n = num(v);
+		if (prec < 0) s = (plus && n >= 0 ? "+" : "") + v6Fixed(n);
+		else
+		{
+			const V6Parts p = v6Parts(n);
+			s = (p.negative ? "-" : plus ? "+" : "") + std::format("{}", p.whole);
+			if (prec > 0)
+			{
+				std::string digits;
+				if (prec <= 9)
+				{
+					long long f = p.frac9;
+					for (int k = prec; k < 9; ++k) f /= 10;
+					digits = padded(std::format("{}", f), prec);
+				}
+				else
+				{
+					uint32_t f = static_cast<uint32_t>(p.frac9);
+					for (int k = 9; k < prec; ++k) f *= 10u;
+					const auto wrapped = static_cast<int32_t>(f);
+					digits = (wrapped < 0 ? "-" : "") + padded(std::format("{}", std::abs(static_cast<long long>(wrapped))), prec);
+				}
+				s += "." + digits;
+			}
+		}
+	}
+	else
+	{
+		s = text(v);
+		if (prec >= 0 && static_cast<int>(s.size()) > prec) s.resize(static_cast<size_t>(prec));
+	}
+	if (width > 0 && static_cast<int>(s.size()) < width)
+	{
+		const std::string fill(static_cast<size_t>(width) - s.size(), ' ');
+		s = left ? s + fill : fill + s;
+	}
+	return s;
+}
+
 std::string formatString(std::string_view fmt, const std::vector<Value>& args)
 {
 	std::string out;
 	size_t ai = 0;
+	auto digit = [&](size_t k) { return k < fmt.size() && std::isdigit(static_cast<unsigned char>(fmt[k])); };
 	for (size_t i = 0; i < fmt.size(); ++i)
 	{
-		if (fmt[i] == '%' && i + 1 < fmt.size())
+		if (fmt[i] != '%' || i + 1 >= fmt.size())
 		{
-			size_t j = i + 1;
-			while (j < fmt.size() && std::isdigit(static_cast<unsigned char>(fmt[j]))) ++j;
-			if (j > i + 1 && j + 1 < fmt.size() && fmt[j] == '$')
-			{
-				const size_t n = static_cast<size_t>(std::stoul(std::string{fmt.substr(i + 1, j - i - 1)}));
-				const char c = fmt[j + 1];
-				const Value v = n >= 1 && n <= args.size() ? args[n - 1] : Value{};
-				if (c == 'd' || c == 'i') out += std::format("{}", static_cast<long long>(num(v)));
-				else if (c == 'f') out += std::format("{:f}", num(v));
-				else out += text(v);
-				i = j + 1;
-				continue;
-			}
-			const char c = fmt[i + 1];
-			if (c == 's' || c == 'd' || c == 'i' || c == 'f' || c == 'x')
-			{
-				const Value v = ai < args.size() ? args[ai] : Value{};
-				++ai;
-				if (c == 'd' || c == 'i') out += std::format("{}", static_cast<long long>(num(v)));
-				else if (c == 'f') out += std::format("{:f}", num(v));
-				else if (c == 'x') out += std::format("{:x}", static_cast<long long>(num(v)));
-				else out += text(v);
-				++i;
-				continue;
-			}
-			if (c == '%') { out += '%'; ++i; continue; }
+			out += fmt[i];
+			if (out.size() > MaxString) break;
+			continue;
 		}
-		out += fmt[i];
+		if (fmt[i + 1] == '%') { out += '%'; ++i; continue; }
+		size_t j = i + 1;
+		size_t position = 0;
+		while (digit(j)) ++j;
+		if (j > i + 1 && j < fmt.size() && fmt[j] == '$')
+		{
+			position = static_cast<size_t>(std::stoul(std::string{fmt.substr(i + 1, std::min<size_t>(j - i - 1, 6))}));
+			++j;
+		}
+		else j = i + 1;
+		const bool positional = j > i + 1;
+		bool left = false, plus = false, alt = false;
+		for (; j < fmt.size() && (fmt[j] == '-' || fmt[j] == '+' || fmt[j] == '#'); ++j)
+			(fmt[j] == '-' ? left : fmt[j] == '+' ? plus : alt) = true;
+		int width = 0, prec = -1;
+		for (; digit(j); ++j) width = std::min(width * 10 + (fmt[j] - '0'), 1000);
+		if (j < fmt.size() && fmt[j] == '.')
+		{
+			prec = 0;
+			for (++j; digit(j); ++j) prec = std::min(prec * 10 + (fmt[j] - '0'), 50);
+		}
+		if (j + 1 < fmt.size() && fmt[j] == 'l') ++j;
+		if (j >= fmt.size()) { out += fmt.substr(i); break; }
+		const char c = fmt[j];
+		if (c == 's' || c == 'd' || c == 'i' || c == 'u' || c == 'f' || c == 'x' || c == 'X' || c == 'c')
+		{
+			Value v;
+			if (positional) v = position >= 1 && position <= args.size() ? args[position - 1] : Value{};
+			else if (ai < args.size()) v = args[ai++];
+			else ++ai;
+			out += formatOne(c, left, plus, alt, width, prec, v);
+		}
+		i = j;
 		if (out.size() > MaxString) break;
 	}
 	return out;
@@ -1211,10 +1327,10 @@ Value Instance::makevar(Thread& th, const std::string& path)
 
 static double typeCode(const Value& x)
 {
-	if (x.isNull()) return 4.0;
+	if (x.isNull()) return -1.0;
 	if (x.isObj() && x.obj() && x.obj()->destroyed()) return 0.0;
 	if (x.isStr()) return 1.0;
-	if (x.isArr()) return 3.0;
+	if (x.isArr()) return x.arr() && !x.arr()->items.empty() ? 3.0 : 2.0;
 	if (x.isNum()) return 0.0;
 	if (auto* d = dynamic_cast<DictObject*>(x.obj().get()); d && d->group) return -1.0;
 	return 2.0;
@@ -1374,7 +1490,7 @@ bool Instance::callMethod(Thread& th, const Value& o, const std::string& name, s
 		{
 			out = Value(-1.0);
 			for (size_t i = 0; i < v.size(); ++i)
-				if (equal(v[i], arg(0))) { out = Value(i); break; }
+				if (sameItem(v[i], arg(0))) { out = Value(i); break; }
 			return true;
 		}
 		if (low == "addarray")
@@ -1438,7 +1554,7 @@ bool Instance::callMethod(Thread& th, const Value& o, const std::string& name, s
 		{
 			const auto list = csvSplit(s);
 			out = Value(-1.0);
-			for (size_t i = 0; i < list.size(); ++i) if (equal(Value(list[i]), arg(0))) { out = Value(i); break; }
+			for (size_t i = 0; i < list.size(); ++i) if (sameItem(Value(list[i]), arg(0))) { out = Value(i); break; }
 			return true;
 		}
 		if (low == "substring")
@@ -1449,7 +1565,13 @@ bool Instance::callMethod(Thread& th, const Value& o, const std::string& name, s
 			out = Value(n >= 0 ? s.substr(static_cast<size_t>(a), static_cast<size_t>(n)) : s.substr(static_cast<size_t>(a)));
 			return true;
 		}
-		if (low == "pos") { auto p = lower(s).find(lower(text(arg(0)))); out = Value(p == std::string::npos ? -1.0 : static_cast<double>(p)); return true; }
+		if (low == "pos")
+		{
+			const auto sub = text(arg(0));
+			const auto p = sub.empty() ? std::string::npos : s.find(sub);
+			out = Value(p == std::string::npos ? -1.0 : static_cast<double>(p));
+			return true;
+		}
 		if (low == "starts") { out = Value::boolean(lower(s).starts_with(lower(text(arg(0))))); return true; }
 		if (low == "ends") { out = Value::boolean(lower(s).ends_with(lower(text(arg(0))))); return true; }
 		if (low == "contains") { out = Value::boolean(lower(s).find(lower(text(arg(0)))) != std::string::npos); return true; }
@@ -2039,12 +2161,12 @@ bool Instance::run(Thread& th)
 					if (container.isArr())
 					{
 						for (auto& e : container.arr()->items)
-							if (equal(x, e)) { r = true; break; }
+							if (sameItem(x, e)) { r = true; break; }
 					}
 					else if (container.isStr() && container.strRaw().find(',') != std::string::npos)
 					{
 						for (auto& t : csvSplit(container.strRaw()))
-							if (equal(x, Value(t))) { r = true; break; }
+							if (sameItem(x, Value(t))) { r = true; break; }
 					}
 					else r = lower(text(container)).find(lower(text(x))) != std::string::npos;
 					push(Value::boolean(r));
@@ -2058,7 +2180,7 @@ bool Instance::run(Thread& th)
 					push(Value(std::move(s)));
 					break;
 				}
-				case op::INT: push(Value(std::trunc(popNum()))); break;
+				case op::INT: push(Value(v6Int(popNum()))); break;
 				case op::ABS: push(Value(std::abs(popNum()))); break;
 				case op::RANDOM:
 				{
@@ -2125,8 +2247,8 @@ bool Instance::run(Thread& th)
 				}
 				case op::OBJ_POS:
 				{
-					const auto sub = lower(text(popVal())), s = lower(text(popVal()));
-					const auto p = s.find(sub);
+					const auto sub = text(popVal()), s = text(popVal());
+					const auto p = sub.empty() ? std::string::npos : s.find(sub);
 					push(Value(p == std::string::npos ? -1.0 : static_cast<double>(p)));
 					break;
 				}
@@ -2164,7 +2286,7 @@ bool Instance::run(Thread& th)
 				}
 				case op::OBJ_POSITIONS:
 				{
-					const auto sub = lower(text(popVal())), s = lower(text(popVal()));
+					const auto sub = text(popVal()), s = text(popVal());
 					std::vector<Value> out;
 					if (!sub.empty())
 						for (auto p = s.find(sub); p != std::string::npos && out.size() < MaxArray; p = s.find(sub, p + 1)) out.emplace_back(static_cast<double>(p));
@@ -2178,13 +2300,13 @@ bool Instance::run(Thread& th)
 					if (c.isArr())
 					{
 						for (size_t i = 0; i < c.arr()->items.size(); ++i)
-							if (equal(c.arr()->items[i], x)) { r = static_cast<double>(i); break; }
+							if (sameItem(c.arr()->items[i], x)) { r = static_cast<double>(i); break; }
 					}
 					else
 					{
 						const auto list = csvSplit(text(c));
 						for (size_t i = 0; i < list.size(); ++i)
-							if (equal(Value(list[i]), x)) { r = static_cast<double>(i); break; }
+							if (sameItem(Value(list[i]), x)) { r = static_cast<double>(i); break; }
 					}
 					push(Value(r));
 					break;

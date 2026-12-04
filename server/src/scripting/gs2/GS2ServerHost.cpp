@@ -817,13 +817,25 @@ bool npcCommand(const NPCPtr& npc, const std::string& low, std::vector<Value>& a
 		npc->setPropWith<NPCProp::IMAGE>(SetBy::SERVER, text(arg(args, 0)));
 		npc->setPropWith<NPCProp::IMAGEPART>(SetBy::SERVER, static_cast<int16_t>(num(arg(args, 1))), static_cast<int16_t>(num(arg(args, 2))),
 			static_cast<uint8_t>(num(arg(args, 3))), static_cast<uint8_t>(num(arg(args, 4))));
-		npc->shape = {static_cast<uint16_t>(std::max(0.0, num(arg(args, 3)))), static_cast<uint16_t>(std::max(0.0, num(arg(args, 4))))};
+		const auto partW = static_cast<uint16_t>(std::max(0.0, num(arg(args, 3)))), partH = static_cast<uint16_t>(std::max(0.0, num(arg(args, 4))));
+		if (partW == 0 && partH == 0)
+		{
+			if (const auto [w, h] = imageSize(text(arg(args, 0))); w > 0 && h > 0)
+				npc->shape = {w, h};
+		}
+		else
+			npc->shape = {partW, partH};
 		return true;
 	}
 	if (low == "show") { npc->setPropWith<NPCProp::VISFLAGS>(SetBy::SERVER, static_cast<uint8_t>(npc->visFlags | PROPID(NPCVisFlags::VISIBLE))); return true; }
 	if (low == "hide") { npc->setPropWith<NPCProp::VISFLAGS>(SetBy::SERVER, static_cast<uint8_t>(npc->visFlags & ~PROPID(NPCVisFlags::VISIBLE))); return true; }
 	if (low == "dontblock") { npc->setPropWith<NPCProp::BLOCKFLAGS>(SetBy::SERVER, static_cast<uint8_t>(npc->blockFlags | PROPID(NPCBlockFlags::NOBLOCK))); return true; }
-	if (low == "blockagain") { npc->setPropWith<NPCProp::BLOCKFLAGS>(SetBy::SERVER, static_cast<uint8_t>(npc->blockFlags & ~PROPID(NPCBlockFlags::NOBLOCK))); return true; }
+	if (low == "blockagain")
+	{
+		npc->setPropWith<NPCProp::BLOCKFLAGS>(SetBy::SERVER, static_cast<uint8_t>(npc->blockFlags & ~PROPID(NPCBlockFlags::NOBLOCK)));
+		npc->setPropWith<NPCProp::VISFLAGS>(SetBy::SERVER, static_cast<uint8_t>(npc->visFlags & ~(PROPID(NPCVisFlags::DRAWUNDERPLAYER) | PROPID(NPCVisFlags::DRAWOVERPLAYER))));
+		return true;
+	}
 	if (low == "drawoverplayer" || low == "drawunderplayer")
 	{
 		uint8_t f = npc->visFlags & ~(PROPID(NPCVisFlags::DRAWUNDERPLAYER) | PROPID(NPCVisFlags::DRAWOVERPLAYER));
@@ -1564,7 +1576,23 @@ bool GS2ServerHost::builtin(Thread& th, const std::string& low, std::vector<Valu
 	}
 	if (low == "sendtonc") { m_server->sendToNC(text(arg(args, 0))); return true; }
 	if (low == "savelog2") { m_server->logToFile(text(arg(args, 0)), text(arg(args, 1))); return true; }
-	if (low == "strequals") { out = Value::boolean(text(arg(args, 0)) == text(arg(args, 1))); return true; }
+	if (low == "strequals")
+	{
+		auto bare = [](std::string t) {
+			size_t a = 0, b = t.size();
+			while (a < b && t[a] == ' ') ++a;
+			while (b > a && t[b - 1] == ' ') --b;
+			return lower(t.substr(a, b - a));
+		};
+		out = Value::boolean(bare(text(arg(args, 0))) == bare(text(arg(args, 1))));
+		return true;
+	}
+	if (low == "getascii")
+	{
+		const auto t = text(arg(args, 0));
+		out = Value(t.empty() ? 0.0 : static_cast<double>(static_cast<unsigned char>(t[0])));
+		return true;
+	}
 	if (low == "strlen") { out = Value(text(arg(args, 0)).size()); return true; }
 	if (low == "strtofloat" || low == "strtoint")
 	{
@@ -1572,8 +1600,8 @@ bool GS2ServerHost::builtin(Thread& th, const std::string& low, std::vector<Valu
 		out = Value(low == "strtoint" ? std::trunc(d) : d);
 		return true;
 	}
-	if (low == "lowercase" || low == "lower") { out = Value(lower(text(arg(args, 0)))); return true; }
-	if (low == "uppercase" || low == "upper")
+	if (low == "lowercase") { out = Value(lower(text(arg(args, 0)))); return true; }
+	if (low == "uppercase")
 	{
 		auto s = text(arg(args, 0));
 		for (auto& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
@@ -1742,8 +1770,15 @@ bool GS2ServerHost::builtin(Thread& th, const std::string& low, std::vector<Valu
 	}
 	if (low == "strcmp")
 	{
-		const int c = text(arg(args, 0)).compare(text(arg(args, 1)));
-		out = Value(static_cast<double>(c < 0 ? -1 : c > 0 ? 1 : 0));
+		const auto x = text(arg(args, 0)), y = text(arg(args, 1));
+		int c = 0;
+		for (size_t i = 0;; ++i)
+		{
+			const int cx = i < x.size() ? std::tolower(static_cast<unsigned char>(x[i])) : 0;
+			const int cy = i < y.size() ? std::tolower(static_cast<unsigned char>(y[i])) : 0;
+			if (cx != cy || cx == 0) { c = cx - cy; break; }
+		}
+		out = Value(static_cast<double>(c));
 		return true;
 	}
 	if (low == "converttimetostring")

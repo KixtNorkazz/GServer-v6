@@ -167,6 +167,8 @@ public:
 	bool testForSigns(SetResults& result, uint8_t movementDirection);
 	bool testForLinks(SetResults& result, uint8_t movementDirection);
 
+	PixelPosition getTouchPosition() const;
+
 protected:
 	HandlePacketResult handlePacket(std::optional<uint8_t> id, CString& packet) override;
 

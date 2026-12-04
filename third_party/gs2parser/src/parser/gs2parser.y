@@ -59,6 +59,7 @@ typedef void* yyscan_t;
 %token '.' ',' ':' ';' '|'
 %token '(' ')'
 %token '{' '}'
+%token T_EMPTYLIST
 %token '[' ']'
 
 %token T_OPTERNARY
@@ -83,6 +84,7 @@ typedef void* yyscan_t;
 
 %precedence T_KWFUNCTION T_KWPUBLIC T_KWCONST T_KWENUM
 %precedence FN_NOBODY
+%precedence T_EMPTYLIST
 %precedence T_KWIF 
 %precedence T_KWELSE T_KWELSEIF
 
@@ -126,6 +128,7 @@ typedef void* yyscan_t;
 %type<stmtBlock> decl_list
 %type<stmtNode> decl
 %type<fnStmtNode> stmt_fndecl
+%type<sval> fn_name
 %type<exprNode> expr_functionobj
 %type<stmtSwitchNode> stmt_switch
 %type<caseNodeList> stmt_caseblock_list
@@ -187,7 +190,6 @@ stmt_list:
 
 stmt_block:
 	'{' stmt_list '}'		{ $$ = $2; }
-	| '{' stmt_list expr '}'	{ $$ = $2; $$->append($3); }
 	| '{' '}'				{ $$ = parser->alloc<StatementBlock>(); }
 	;
 
@@ -224,7 +226,8 @@ stmt_if_extension:
 stmt_expr:
 	';'						{ $$ = 0; }
 	| expr ';'				{ $$ = $1; }
-	| expr error ';'		{ $$ = $1; parser->addParserError("missing semicolon"); }
+	| expr_list ',' expr ';'	{ $$ = parser->commaStatement($1, $3); }
+	| expr_list error ';'	{ $$ = 0; delete $1; parser->addParserError("missing semicolon"); }
 	;
 
 stmt_gs1cmd:
@@ -309,9 +312,13 @@ stmt_caseblock:
 	| T_KWDEFAULT ':' stmt_case_options						{ parser->pushCaseExpr(nullptr); }
 	;
 
+fn_name:
+	T_KWFUNCTION T_IDENTIFIER			{ $$ = $2; parser->declareFunction(*$2); }
+	;
+
 stmt_fndecl:
-	T_KWFUNCTION T_IDENTIFIER '(' expr_list_with_empty ')' stmt						{ $$ = parser->alloc<StatementFnDeclNode>($2, $4, parser->alloc<StatementBlock>($6)); }
-	| T_KWFUNCTION T_IDENTIFIER '(' expr_list_with_empty ')' %prec FN_NOBODY		{ $$ = parser->alloc<StatementFnDeclNode>($2, $4, parser->alloc<StatementBlock>()); }
+	fn_name '(' expr_list_with_empty ')' stmt						{ $$ = parser->alloc<StatementFnDeclNode>($1, $3, parser->alloc<StatementBlock>($5)); }
+	| fn_name '(' expr_list_with_empty ')' %prec FN_NOBODY		{ $$ = parser->alloc<StatementFnDeclNode>($1, $3, parser->alloc<StatementBlock>()); }
 	| T_KWFUNCTION T_IDENTIFIER '.' T_IDENTIFIER '(' expr_list_with_empty ')' stmt	{ $$ = parser->alloc<StatementFnDeclNode>($4, $6, parser->alloc<StatementBlock>($8), $2); }
 	| T_KWFUNCTION T_IDENTIFIER '.' T_IDENTIFIER '(' expr_list_with_empty ')' %prec FN_NOBODY	{ $$ = parser->alloc<StatementFnDeclNode>($4, $6, parser->alloc<StatementBlock>(), $2); }
 	| T_KWPUBLIC stmt_fndecl																{ $$ = $2; $$->setPublic(true); }
@@ -468,6 +475,7 @@ expr_strconst:
 expr_arraylist:
 	'{' expr_list '}' 							{ $$ = parser->alloc<ExpressionListNode>($2); }
 	| '{' expr_list ',' '}' 					{ $$ = parser->alloc<ExpressionListNode>($2); }
+	| T_EMPTYLIST								{ $$ = parser->alloc<ExpressionListNode>(nullptr); }
 	;
 
 expr_cast:

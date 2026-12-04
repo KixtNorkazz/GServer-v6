@@ -62,8 +62,7 @@ void add_identifier(std::string identifier)
 }
 
 program
-	: EOF
-	| block+
+	: block* EOF
 	;
 
 block
