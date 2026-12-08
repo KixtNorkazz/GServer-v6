@@ -383,6 +383,34 @@ static bool collectEventFlags(ExpressionNode *e, std::vector<std::string>& out)
 	return false;
 }
 
+static std::string gs1WithoutComments(const std::string& src)
+{
+	std::string out = src;
+	const size_t n = out.size();
+	for (size_t i = 0; i < n;)
+	{
+		if (out[i] == '"')
+		{
+			for (++i; i < n && out[i] != '"' && out[i] != '\n'; ++i)
+				if (out[i] == '\\' && i + 1 < n) ++i;
+			if (i < n) ++i;
+		}
+		else if (out[i] == '/' && i + 1 < n && out[i + 1] == '/')
+		{
+			for (; i < n && out[i] != '\n'; ++i) out[i] = ' ';
+		}
+		else if (out[i] == '/' && i + 1 < n && out[i + 1] == '*')
+		{
+			const size_t end = out.find("*/", i + 2);
+			const size_t stop = end == std::string::npos ? n : end + 2;
+			for (; i < stop; ++i)
+				if (out[i] != '\n') out[i] = ' ';
+		}
+		else ++i;
+	}
+	return out;
+}
+
 namespace
 {
 const std::unordered_map<std::string, std::string>& gs1MoreEventFlags()
@@ -454,7 +482,7 @@ void ParserContext::setRootStatement(StatementBlock *block)
 		hasFunction = hasFunction || (n && n->NodeType() == StatementFnDeclNode::NodeName);
 	if (!hasFunction && inputStringPtr != nullptr)
 	{
-		std::string low = *inputStringPtr;
+		std::string low = gs1WithoutComments(*inputStringPtr);
 		for (auto& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 		std::vector<std::string> events;
 		for (const auto& [flag, fn] : gs1EventFlags)
@@ -987,6 +1015,11 @@ StatementNode * ParserContext::makeGs1Command(std::string *name, std::vector<Exp
 			if (index >= 0)
 				target->addNode(alloc<ExpressionArrayIndexNode>(new std::vector<ExpressionNode *>{alloc<ExpressionIntegerNode>(index)}));
 			ExpressionNode *value = list->size() >= 2 ? (*list)[1] : alloc<ExpressionStringConstNode>(saveString("", 0));
+			if (member == "ani" && (value->NodeType() == ExpressionIntegerNode::NodeName || value->NodeType() == ExpressionNumberNode::NodeName))
+			{
+				const std::string text = value->toString();
+				value = alloc<ExpressionStringConstNode>(saveString(text.c_str(), static_cast<int>(text.size())));
+			}
 			delete list;
 			return alloc<ExpressionBinaryOpNode>(target, value, ExpressionOp::Assign, true);
 		}
