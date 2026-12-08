@@ -809,7 +809,7 @@ bool npcCommand(const NPCPtr& npc, const std::string& low, std::vector<Value>& a
 		g_host->server()->sendTriggerAction(level, npc->id, toPixelPosition(TilePosition{gx, gy}), text(arg(args, 2)), params);
 		return true;
 	}
-	if (low == "setcharani" || low == "setani") { npc->setPropWith<NPCProp::GANI>(SetBy::SERVER, text(arg(args, 0))); return true; }
+	if (low == "setcharani") { npc->setPropWith<NPCProp::GANI>(SetBy::SERVER, text(arg(args, 0))); return true; }
 	if (low == "message") { npc->setPropWith<NPCProp::MESSAGE>(SetBy::SERVER, text(arg(args, 0))); return true; }
 	if (low == "setimg") { setImageWithShape(npc, text(arg(args, 0))); return true; }
 	if (low == "setimgpart")
@@ -1509,6 +1509,16 @@ bool GS2ServerHost::global(Thread& th, const std::string& low, Value& out)
 	return false;
 }
 
+static std::pair<double, double> gmapBase(const LevelPtr& lv, const NPCPtr& npc, const PlayerPtr& pl)
+{
+	if (!lv || !lv->isGmap()) return {0.0, 0.0};
+	if (npc) return {npc->character.mapX * 64.0, npc->character.mapY * 64.0};
+	if (pl) return {pl->account.character.mapX * 64.0, pl->account.character.mapY * 64.0};
+	return {0.0, 0.0};
+}
+
+static std::map<PlayerID, double> g_unfreezeAt;
+
 bool GS2ServerHost::builtin(Thread& th, const std::string& low, std::vector<Value>& args, Value& out)
 {
 	const std::string who = th.instance ? th.instance->who : std::string{};
@@ -1813,14 +1823,36 @@ bool GS2ServerHost::builtin(Thread& th, const std::string& low, std::vector<Valu
 		out = Value(makeArray(std::move(list)));
 		return true;
 	}
+	if (low == "onwater" || low == "onwater2")
+	{
+		out = Value::boolean(false);
+		const auto npc = currentNPC(th);
+		const auto pl = npc ? PlayerPtr{} : currentPlayer(th);
+		LevelPtr lv = npc ? npc->getLevel() : (pl ? pl->getLevel() : nullptr);
+		if (!lv) return true;
+		const auto [bx, by] = gmapBase(lv, npc, pl);
+		const double x = num(arg(args, 0)) + bx, y = num(arg(args, 1)) + by;
+		if (low == "onwater")
+		{
+			const auto floored = toPixelPosition(TilePosition{static_cast<float>(std::floor(x)), static_cast<float>(std::floor(y))});
+			out = Value::boolean(lv->isOnWater(floored));
+			return true;
+		}
+		const auto w = static_cast<uint16_t>(std::clamp(std::floor(num(arg(args, 2)) * 16), 0.0, 65535.0));
+		const auto h = static_cast<uint16_t>(std::clamp(std::floor(num(arg(args, 3)) * 16), 0.0, 65535.0));
+		const PixelRectangleArea area{toPixelPosition(TilePosition{static_cast<float>(x), static_cast<float>(y)}), {w, h}};
+		out = Value::boolean(lv->isOnWater2(area));
+		return true;
+	}
 	if (low == "onwall" || low == "onwall2")
 	{
 		out = Value::boolean(false);
 		const auto npc = currentNPC(th);
-		LevelPtr lv = npc ? npc->getLevel() : nullptr;
-		if (!lv) if (auto p = currentPlayer(th); p) lv = p->getLevel();
+		const auto pl = npc ? PlayerPtr{} : currentPlayer(th);
+		LevelPtr lv = npc ? npc->getLevel() : (pl ? pl->getLevel() : nullptr);
 		if (!lv) return true;
-		const double x = num(arg(args, 0)), y = num(arg(args, 1));
+		const auto [bx, by] = gmapBase(lv, npc, pl);
+		const double x = num(arg(args, 0)) + bx, y = num(arg(args, 1)) + by;
 		const auto position = toPixelPosition(TilePosition{static_cast<float>(x), static_cast<float>(y)});
 		if (low == "onwall")
 		{
@@ -1911,8 +1943,14 @@ bool GS2ServerHost::builtin(Thread& th, const std::string& low, std::vector<Valu
 	{
 		if (auto p = std::dynamic_pointer_cast<PlayerClient>(currentPlayer(th)); p)
 		{
-			if (low == "unfreezeplayer") p->unfreezePlayer();
-			else p->freezePlayer();
+			if (low == "unfreezeplayer") { p->unfreezePlayer(); g_unfreezeAt.erase(p->getId()); }
+			else
+			{
+				p->freezePlayer();
+				const double secs = low == "freezeplayer" ? num(arg(args, 0)) : 0.0;
+				if (secs > 0) g_unfreezeAt[p->getId()] = now() + secs;
+				else g_unfreezeAt.erase(p->getId());
+			}
 		}
 		return true;
 	}
@@ -1933,7 +1971,8 @@ bool GS2ServerHost::builtin(Thread& th, const std::string& low, std::vector<Valu
 				}
 		return true;
 	}
-	if (low == "addweapon" || low == "removeweapon" || low == "deleteweapon" || low == "triggerclient" || low == "setlevel2" || low == "sendpm")
+	if (low == "addweapon" || low == "removeweapon" || low == "deleteweapon" || low == "triggerclient" || low == "setlevel2" || low == "sendpm"
+		|| low == "setani")
 	{
 		if (playerCommand(currentPlayer(th), low, args, out)) return true;
 		if (std::getenv("GS2_DEBUG") != nullptr && th.instance != nullptr)
@@ -2351,6 +2390,12 @@ void GS2ServerHost::update()
 		}
 	}
 	const double t = now();
+	for (auto it = g_unfreezeAt.begin(); it != g_unfreezeAt.end();)
+	{
+		if (t < it->second) { ++it; continue; }
+		if (auto p = std::dynamic_pointer_cast<PlayerClient>(m_server->getPlayer(it->first)); p) p->unfreezePlayer();
+		it = g_unfreezeAt.erase(it);
+	}
 	if (m_firstUpdate < 0) m_firstUpdate = t;
 	if (!m_startupDone && t - m_firstUpdate > 3) m_startupDone = true;
 	for (auto pending = std::move(m_pendingInit); auto& w : pending)

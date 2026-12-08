@@ -614,6 +614,8 @@ bool ThisObject::has(const std::string& name)
 Value ThisObject::get(const std::string& name)
 {
 	auto low = lower(name);
+	if (instance != nullptr && low == "timeout")
+		return Value(instance->timerAt > 0 ? std::max(0.0, instance->timerAt - instance->host->now()) : 0.0);
 	if (auto it = vars.find(low); it != vars.end())
 		return it->second;
 	if (props && props->has(name))
@@ -624,6 +626,7 @@ Value ThisObject::get(const std::string& name)
 
 void ThisObject::set(const std::string& name, const Value& value)
 {
+	if (instance != nullptr && lower(name) == "timeout") { const double s = num(value); instance->timerAt = s > 0 ? instance->host->now() + s : 0; return; }
 	if (!hasLow(lower(name)) && props && (props->has(name) || props->storesVariables()))
 		props->set(name, value);
 	else
@@ -1159,6 +1162,7 @@ Value Instance::readName(Thread& th, const std::string& name)
 	}
 	if (low == "this") return thisValue(th);
 	if (low == "thiso") return selfValue();
+	if (low == "timeout") return Value(timerAt > 0 ? std::max(0.0, timerAt - host->now()) : 0.0);
 	Value out;
 	if (host->global(th, low, out)) return out;
 	if (self->props && self->props->isProperty(name)) return self->props->get(name);
@@ -1185,6 +1189,7 @@ void Instance::assignName(Thread& th, const std::string& name, const Value& v)
 		auto& temp = th.frames.back().temp;
 		if (temp->hasLow(low)) { temp->set(name, v); return; }
 	}
+	if (low == "timeout") { const double s = num(v); timerAt = s > 0 ? host->now() + s : 0; return; }
 	if (self->props && self->props->isProperty(name)) { self->props->set(name, v); return; }
 	if (auto* g = host->globals(); g != nullptr && !self->hasLow(low)) { g->set(name, v); return; }
 	self->set(name, v);
