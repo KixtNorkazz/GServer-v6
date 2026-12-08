@@ -57,6 +57,8 @@ and the gs2parser in `third_party/gs2parser` adds GS1 compatibility for v6 clien
 
 Inspired by Thomas Young and Jean-François Champollion, who read the hieroglyphs
 from the Rosetta Stone: GS2 on serverside made possible by Kixt whipping Claude.
+This is still an ongoing project, all based on a linguistic method to trace the logic
+in the open-source scripts and guessing how the serverside has to act to make this possible.
 
 ### What has been added
 
