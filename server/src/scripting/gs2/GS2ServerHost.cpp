@@ -839,7 +839,7 @@ bool npcCommand(const NPCPtr& npc, const std::string& low, std::vector<Value>& a
 	if (low == "drawoverplayer" || low == "drawunderplayer")
 	{
 		uint8_t f = npc->visFlags & ~(PROPID(NPCVisFlags::DRAWUNDERPLAYER) | PROPID(NPCVisFlags::DRAWOVERPLAYER));
-		f |= (low == "drawoverplayer" ? PROPID(NPCVisFlags::DRAWOVERPLAYER) : PROPID(NPCVisFlags::DRAWUNDERPLAYER)) | PROPID(NPCVisFlags::VISIBLE);
+		f |= (low == "drawoverplayer" ? PROPID(NPCVisFlags::DRAWOVERPLAYER) : PROPID(NPCVisFlags::DRAWUNDERPLAYER));
 		npc->setPropWith<NPCProp::VISFLAGS>(SetBy::SERVER, f);
 		return true;
 	}

@@ -296,6 +296,12 @@ static bool assignmentValueUsed(ExpressionBinaryOpNode *node)
 	return node->parent && node->parent->NodeType() == ExpressionBinaryOpNode::NodeName && static_cast<ExpressionBinaryOpNode *>(node->parent)->right == node;
 }
 
+static bool assignmentIsArgument(ExpressionBinaryOpNode *node)
+{
+	auto *call = node->parent && node->parent->NodeType() == ExpressionFnCallNode::NodeName ? static_cast<ExpressionFnCallNode *>(node->parent) : nullptr;
+	return call && std::find(call->args.begin(), call->args.end(), node) != call->args.end();
+}
+
 void GS2CompilerVisitor::emitCompoundOldValue(ExpressionNode *left)
 {
 	const auto type = left->expressionType();
@@ -573,6 +579,8 @@ void GS2CompilerVisitor::Visit(ExpressionBinaryOpNode *node)
 				opCode = opcode::Opcode::OP_ARRAY_MULTIDIM_ASSIGN;
 
 			byteCode.emit(opCode);
+			if (assignmentIsArgument(node))
+				emitTargetValue(node->left);
 			return;
 		}
 	}

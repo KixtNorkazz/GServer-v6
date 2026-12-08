@@ -412,6 +412,10 @@ bool ScriptEngineGS1::prepare(GS1ScriptWrapper& wrapper, ScriptEvent& event, std
 	// Set the built-in store.
 	wrapper.visitor->builtInStore = &wrapper.variables;
 
+	if (additionalEventTypes != nullptr)
+		wrapper.visitor->additionalEvents = *additionalEventTypes;
+	else wrapper.visitor->additionalEvents.clear();
+
 	// Set events.
 	setTriggerActionAndCustomEventFlags(event, wrapper.visitor->flagStore);
 	setEventFlags(event, additionalEventTypes, wrapper.visitor->flagStore);
@@ -476,7 +480,21 @@ bool ScriptEngineGS1::execute(ScriptEvent& event, std::vector<ScriptEventType>* 
 		}
 	}
 
-	if (!prepare(*wrapper, event, additionalEventTypes, source, npc, level))
+	ScriptEvent sleptEvent{};
+	std::vector<ScriptEventType> sleptAdditionalEventTypes;
+	ScriptEvent* runEvent = &event;
+	std::vector<ScriptEventType>* runAdditionalEventTypes = additionalEventTypes;
+	if (event.type == ScriptEventType::TIMEOUT)
+	{
+		if (const auto* slept = wrapper->visitor->sleepEvent(source, sleptAdditionalEventTypes); slept != nullptr)
+		{
+			sleptEvent = *slept;
+			runEvent = &sleptEvent;
+			runAdditionalEventTypes = sleptAdditionalEventTypes.empty() ? nullptr : &sleptAdditionalEventTypes;
+		}
+	}
+
+	if (!prepare(*wrapper, *runEvent, runAdditionalEventTypes, source, npc, level))
 		return false;
 
 	// If this is a control-NPC, temporarily adjust the level it lives in.
@@ -485,14 +503,14 @@ bool ScriptEngineGS1::execute(ScriptEvent& event, std::vector<ScriptEventType>* 
 	{
 		if (level == nullptr)
 		{
-			if (event.initiator.second == ScriptObjectType::NPC)
+			if (runEvent->initiator.second == ScriptObjectType::NPC)
 			{
-				if (const auto initiatingNPC = npcserver->getNPC(event.initiator.first); initiatingNPC != nullptr)
+				if (const auto initiatingNPC = npcserver->getNPC(runEvent->initiator.first); initiatingNPC != nullptr)
 					level = initiatingNPC->getLevel();
 			}
-			else if (event.initiator.second == ScriptObjectType::PLAYER)
+			else if (runEvent->initiator.second == ScriptObjectType::PLAYER)
 			{
-				if (const auto initiatingPlayer = npcserver->getPlayer<PlayerClient>(event.initiator.first); initiatingPlayer != nullptr)
+				if (const auto initiatingPlayer = npcserver->getPlayer<PlayerClient>(runEvent->initiator.first); initiatingPlayer != nullptr)
 					level = initiatingPlayer->getLevel();
 			}
 		}

@@ -707,11 +707,18 @@ void GS1Visitor::execute(const ScriptEvent& event, const ScriptObject& source, G
 	m_serverStore = getGameVariableStoreFromSource(source::FromServer());
 
 	// Check for a sleep resume.
+	antlr4::tree::ParseTree* sleptIn = nullptr;
+	ScriptEvent sleptEvent{};
 	if (event.type == ScriptEventType::TIMEOUT && hasSleepStack(source))
 	{
 		auto sleeping = m_sleepStates.extract(source);
 		m_callStack = std::move(sleeping.mapped().callStack);
 		startNode = m_callStack.back().first;
+
+		sleptIn = m_callStack.front().first;
+
+		sleptEvent = std::move(sleeping.mapped().event);
+		m_event = &sleptEvent;
 
 		m_currentSource = std::move(sleeping.mapped().currentSource);
 	}
@@ -731,6 +738,19 @@ void GS1Visitor::execute(const ScriptEvent& event, const ScriptObject& source, G
 				throw std::runtime_error("Script execution looped 100 times, possible infinite recursion.");
 		}
 		while (!m_callStack.empty());
+
+		if (sleptIn != nullptr)
+		{
+			if (const auto* program = dynamic_cast<GS1Parser::ProgramContext*>(sleptIn->parent); program != nullptr)
+			{
+				auto below = std::ranges::find(program->children, sleptIn);
+				if (below != program->children.end())
+				{
+					for (++below; below != program->children.end(); ++below)
+						(*below)->accept(this);
+				}
+			}
+		}
 	}
 	catch (const break_exception&)
 	{
@@ -750,6 +770,9 @@ void GS1Visitor::execute(const ScriptEvent& event, const ScriptObject& source, G
 
 		sleeping.currentSource = std::move(m_currentSource);
 		sleeping.currentSource.push_back(m_event->initiator);
+
+		sleeping.event = *m_event;
+		sleeping.additionalEvents = additionalEvents;
 		m_currentSource.clear();
 	}
 	catch (...)

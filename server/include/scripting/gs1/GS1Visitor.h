@@ -127,6 +127,10 @@ public:
 	[[a::inline]] void pushSource(ScriptObject source);
 	[[a::inline]] auto sourceStack() const;
 	[[a::inline]] bool hasSleepStack(const ScriptObject& source) const;
+	[[a::inline]] const ScriptEvent* sleepEvent(const ScriptObject& source, std::vector<ScriptEventType>& additionalEventTypes) const;
+
+public:
+	std::vector<ScriptEventType> additionalEvents;
 	std::optional<ScriptObject> findNearestScriptObjectSourceFromStack(ScriptObjectType type) const;
 	GameVariableStore* findGameVariableStoreFromStack(ScriptObjectType type, int skip = 0) const;
 	GameVariableStore* getGameVariableStoreForStorageType(size_t type) const;
@@ -164,6 +168,9 @@ protected:
 	{
 		std::deque<ScriptObject> currentSource;
 		std::vector<std::pair<antlr4::tree::ParseTree*, size_t>> callStack;
+
+		ScriptEvent event{};
+		std::vector<ScriptEventType> additionalEvents;
 	};
 	std::map<ScriptObject, SleepState> m_sleepStates;
 
@@ -423,6 +430,16 @@ inline bool GS1Visitor::hasSleepStack(const ScriptObject& source) const
 {
 	const auto state = m_sleepStates.find(source);
 	return state != m_sleepStates.end() && !state->second.callStack.empty();
+}
+
+inline const ScriptEvent* GS1Visitor::sleepEvent(const ScriptObject& source, std::vector<ScriptEventType>& additionalEventTypes) const
+{
+	const auto state = m_sleepStates.find(source);
+	if (state == m_sleepStates.end() || state->second.callStack.empty())
+		return nullptr;
+
+	additionalEventTypes = state->second.additionalEvents;
+	return &state->second.event;
 }
 
 //----------------------------

@@ -1228,7 +1228,7 @@ void fn_drawoverplayer(GS1Visitor* visitor, const std::vector<GS1ScriptValue*>& 
 		if (const auto npc = server->getNPC(source.value().first); npc != nullptr)
 		{
 			uint8_t newVisFlags = npc->visFlags & ~(PROPID(NPCVisFlags::DRAWUNDERPLAYER) | PROPID(NPCVisFlags::DRAWOVERPLAYER));
-			newVisFlags |= (PROPID(NPCVisFlags::DRAWOVERPLAYER) | PROPID(NPCVisFlags::VISIBLE));
+			newVisFlags |= PROPID(NPCVisFlags::DRAWOVERPLAYER);
 			npc->setPropWith<NPCProp::VISFLAGS>(SetBy::SERVER, newVisFlags);
 		}
 	}
@@ -1260,7 +1260,7 @@ void fn_drawunderplayer(GS1Visitor* visitor, const std::vector<GS1ScriptValue*>&
 		if (const auto npc = server->getNPC(source.value().first); npc != nullptr)
 		{
 			uint8_t newVisFlags = npc->visFlags & ~(PROPID(NPCVisFlags::DRAWUNDERPLAYER) | PROPID(NPCVisFlags::DRAWOVERPLAYER));
-			newVisFlags |= (PROPID(NPCVisFlags::DRAWUNDERPLAYER) | PROPID(NPCVisFlags::VISIBLE));
+			newVisFlags |= PROPID(NPCVisFlags::DRAWUNDERPLAYER);
 			npc->setPropWith<NPCProp::VISFLAGS>(SetBy::SERVER, newVisFlags);
 		}
 	}
