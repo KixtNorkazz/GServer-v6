@@ -267,7 +267,6 @@ bool equal(const Value& a0, const Value& b0)
 		if (o.isNull()) return true;
 		if (o.isNum()) return o.numRaw() == 0;
 		if (o.isStr()) return o.strRaw().empty() || (looksNumeric(o.strRaw()) && num(o) == 0);
-		if (o.isArr()) return o.arr()->items.empty();
 		return false;
 	}
 	if (a.isObj() || b.isObj() || a.isArr() || b.isArr())
@@ -851,6 +850,20 @@ bool Instance::hasFunction(std::string_view name) const
 	return it != funcs.end() && !it->second.empty();
 }
 
+namespace
+{
+std::vector<Thread*> g_running;
+constexpr size_t MaxCallers = 256;
+
+ObjectPtr callObjectOf(Instance* inst)
+{
+	if (inst == nullptr || !inst->self) return nullptr;
+	if (inst->self->props) return inst->self->props;
+	try { return inst->self->shared_from_this(); }
+	catch (const std::bad_weak_ptr&) { return ObjectPtr{inst->self}; }
+}
+}
+
 bool Instance::call(std::string_view name, std::vector<Value> args, Value player, Value* result, std::string_view event)
 {
 	auto it = funcs.find(lower(name));
@@ -862,6 +875,14 @@ bool Instance::call(std::string_view name, std::vector<Value> args, Value player
 	th->player = std::move(player);
 	th->event = event.empty() ? std::string{name} : std::string{event};
 	th->id = m_nextThread++;
+	if (!g_running.empty())
+	{
+		const Thread* caller = g_running.back();
+		th->callers = caller->callers;
+		const ObjectPtr callerObject = callObjectOf(caller->instance);
+		for (const auto& fr : caller->frames)
+			if (th->callers.size() < MaxCallers) th->callers.push_back({fr.name, callerObject});
+	}
 	if (lower(name) == "oncreated")
 		std::erase_if(g_pendingClassCreated, [this, &list](const PendingClassCreated& p) {
 			return p.instance == this && std::ranges::any_of(list, [&p](const FuncEntry& e) { return e.program == p.entry.program && e.index == p.entry.index; });
@@ -965,14 +986,16 @@ bool Instance::instanceBuiltin(Thread& th, const std::string& low, std::vector<V
 	if (low == "getcallstack")
 	{
 		std::vector<Value> list;
-		for (const auto& fr : th.frames)
-		{
+		auto entry = [&](const std::string& name, const ObjectPtr& obj) {
 			auto e = std::make_shared<DictObject>();
 			e->type = "TScriptCallStackEntry";
-			e->set("name", Value(fr.name));
-			if (th.instance) e->set("scriptcallobject", Value(ObjectPtr{th.instance->self}));
+			e->set("name", Value(name));
+			if (obj) e->set("scriptcallobject", Value(obj));
 			list.emplace_back(ObjectPtr{e});
-		}
+		};
+		for (const auto& c : th.callers) entry(c.name, c.object.lock());
+		const ObjectPtr own = callObjectOf(th.instance);
+		for (const auto& fr : th.frames) entry(fr.name, own);
 		out = Value(makeArray(std::move(list)));
 		return true;
 	}
@@ -1218,6 +1241,17 @@ Value Instance::getRef(Thread& th, const Ref& r)
 	return {};
 }
 
+namespace
+{
+bool sameVariable(const Ref& a, const Ref& b)
+{
+	if (a.kind != b.kind || lower(a.name) != lower(b.name)) return false;
+	if (a.kind == Ref::VAR) return true;
+	if (a.kind == Ref::MEMBER) return a.obj.isObj() && b.obj.isObj() && a.obj.obj() == b.obj.obj();
+	return false;
+}
+}
+
 void Instance::setRef(Thread& th, const Ref& r, const Value& v)
 {
 	switch (r.kind)
@@ -1235,9 +1269,11 @@ void Instance::setRef(Thread& th, const Ref& r, const Value& v)
 		{
 			Value o = r.container ? val(th, *r.container) : Value{};
 			const bool listText = o.isStr() && !o.strRaw().empty();
+			const Ref* store = r.container && r.container->isRef() ? std::get<RefPtr>(r.container->v).get() : nullptr;
+			if (store == nullptr && listText && r.container && r.container->origin) store = r.container->origin.get();
 			if (o.isNull() || (o.isNum() && o.numRaw() == 0) || o.isStr())
 			{
-				if (r.container && r.container->isRef())
+				if (store != nullptr)
 				{
 					std::vector<Value> items;
 					if (listText) for (auto& t : csvSplit(o.strRaw())) items.emplace_back(t);
@@ -1252,7 +1288,26 @@ void Instance::setRef(Thread& th, const Ref& r, const Value& v)
 							v2[static_cast<size_t>(d)] = v;
 						}
 					}
-					setRef(th, *std::get<RefPtr>(r.container->v), o);
+					setRef(th, *store, o);
+					if (listText)
+					{
+						bool inLoop = false;
+						if (!th.frames.empty())
+							for (auto it = th.frames.back().foreachBind.begin(); it != th.frames.back().foreachBind.end(); ++it)
+							{
+								auto& bind = it->second;
+								if (!bind.target || !bind.target->isRef() || !sameVariable(*std::get<RefPtr>(bind.target->v), *store)) continue;
+								if (bind.source && bind.index < bind.source->items.size())
+									if (auto& el = bind.source->items[bind.index]; el.isStr() && el.strRaw() == bind.original) { el = o; inLoop = true; }
+								th.frames.back().foreachBind.erase(it);
+								break;
+							}
+						if (std::getenv("GS2_DEBUG") != nullptr && host != nullptr)
+						{
+							host->debug(*this, std::format("index assignment makes a text a list: {}[{}] = {}{} in event {}", store->name, text(r.index), text(v).substr(0, 30),
+								inLoop ? " (for-each row written back)" : "", th.event));
+						}
+					}
 					return;
 				}
 			}
@@ -1273,6 +1328,14 @@ void Instance::setRef(Thread& th, const Ref& r, const Value& v)
 			}
 			else if (o.isObj())
 				o.obj()->set(text(r.index), v);
+			else if (std::getenv("GS2_DEBUG") != nullptr && host != nullptr)
+			{
+				const std::string var = r.container && r.container->origin ? r.container->origin->name : std::string{};
+				std::string shown = text(o);
+				if (shown.size() > 50) shown = shown.substr(0, 50) + "...";
+				host->debug(*this, std::format("index assignment on a {} has no effect: {}[{}] = {} (value '{}') in event {}", o.isStr() ? "text" : "number",
+					var.empty() ? std::string{"?"} : var, text(r.index), text(v).substr(0, 30), shown, th.event));
+			}
 			return;
 		}
 	}
@@ -1723,6 +1786,8 @@ bool Instance::doCall(Thread& th, const Item& f, std::vector<Value>& args, Value
 
 bool Instance::run(Thread& th)
 {
+	g_running.push_back(&th);
+	struct Leave { ~Leave() { g_running.pop_back(); } } leave;
 	th.steps = 0;
 	th.budgetStart = host->now();
 	try
@@ -1935,9 +2000,11 @@ bool Instance::run(Thread& th)
 						stack.resize(fd->second);
 						stack.back() = Item{Value(num(val(th, stack.back())) + 1)};
 					}
+					fr->foreachBind.erase(at);
 					if (stack.size() < 3) { fr->foreachDepth.erase(at); jump(o.number); break; }
 					const auto idx = static_cast<long long>(num(val(th, stack[stack.size() - 1])));
-					auto list = items(val(th, stack[stack.size() - 2]));
+					const Value source = val(th, stack[stack.size() - 2]);
+					auto list = items(source);
 					if (idx < 0 || idx >= static_cast<long long>(list.size()))
 					{
 						fr->foreachDepth.erase(at);
@@ -1945,19 +2012,11 @@ bool Instance::run(Thread& th)
 					}
 					else
 					{
-						if (const Value src = val(th, stack[stack.size() - 2]); src.isArr() && idx >= 0 && idx < static_cast<long long>(src.arr()->items.size()))
-						{
-							auto& el = src.arr()->items[static_cast<size_t>(idx)];
-							if (el.isStr() && (el.strRaw().find(',') != std::string::npos || (!el.strRaw().empty() && el.strRaw().front() == '"')))
-							{
-								std::vector<Value> parts;
-								for (auto& t : csvSplit(el.strRaw())) parts.emplace_back(t);
-								el = Value(makeArray(std::move(parts)));
-							}
-						}
-						list = items(val(th, stack[stack.size() - 2]));
 						Item target = stack[stack.size() - 3];
-						assignItem(th, target, list[static_cast<size_t>(idx)]);
+						const Value& el = list[static_cast<size_t>(idx)];
+						assignItem(th, target, el);
+						if (source.isArr() && el.isStr() && (el.strRaw().find(',') != std::string::npos || (!el.strRaw().empty() && el.strRaw().front() == '"')))
+							fr->foreachBind[at] = Frame::ForeachBind{source.arr(), static_cast<size_t>(idx), el.strRaw(), std::make_shared<Item>(target)};
 					}
 					break;
 				}
@@ -2127,8 +2186,16 @@ bool Instance::run(Thread& th)
 				}
 				case op::NOT: push(Value::boolean(!truth(popVal()))); break;
 				case op::UNARYSUB: push(Value(-popNum())); break;
-				case op::EQ: { Value b = popVal(), a = popVal(); push(Value::boolean(equal(a, b))); break; }
-				case op::NEQ: { Value b = popVal(), a = popVal(); push(Value::boolean(!equal(a, b))); break; }
+				case op::EQ: case op::NEQ:
+				{
+					Value b = popVal(), a = popVal();
+					if (std::getenv("GS2_DEBUG") != nullptr && host != nullptr && (a.isNull() || b.isNull()))
+						if (const Value& other = a.isNull() ? b : a; other.isArr() && other.arr()->items.empty())
+							host->debug(*this, std::format("null {} empty list is {} (an empty list is not null) in event {}", o.code == op::EQ ? "==" : "!=",
+								o.code == op::EQ ? "false" : "true", th.event));
+					push(Value::boolean(o.code == op::EQ ? equal(a, b) : !equal(a, b)));
+					break;
+				}
 				case op::LT: case op::GT: case op::LTE: case op::GTE:
 				{
 					Value b = popVal(), a = popVal();

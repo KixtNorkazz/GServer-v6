@@ -221,6 +221,9 @@ struct Frame
 	bool keepResult = true;
 	std::vector<FuncEntry> pending;
 	std::unordered_map<size_t, size_t> foreachDepth;
+	struct ForeachBind { ArrayPtr source; size_t index = 0; std::string original; std::shared_ptr<Item> target; };
+	std::unordered_map<size_t, ForeachBind> foreachBind;
+
 	std::string name;
 };
 
@@ -241,6 +244,8 @@ struct Thread
 	uint64_t steps = 0;
 	double budgetStart = 0;
 	uint64_t id = 0;
+	struct CallerEntry { std::string name; std::weak_ptr<Object> object; };
+	std::vector<CallerEntry> callers;
 };
 
 

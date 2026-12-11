@@ -42,10 +42,21 @@ namespace preagonal
 
 constexpr auto clientSideTerminator = "//#CLIENTSIDE"sv;
 
+static size_t findClientSideMarker(std::string_view text, size_t from = 0)
+{
+	for (auto pos = text.find(clientSideTerminator, from); pos != std::string_view::npos; pos = text.find(clientSideTerminator, pos + 1))
+	{
+		size_t i = pos;
+		while (i > 0 && (text[i - 1] == ' ' || text[i - 1] == '\t')) --i;
+		if (i == 0 || text[i - 1] == '\n' || text[i - 1] == '\r' || text[i - 1] == '\xa7') return pos;
+	}
+	return std::string_view::npos;
+}
+
 static std::string::iterator determineClientSideLocation(std::string& text)
 {
 	auto clientside = text.begin();
-	if (const auto pos = text.find(clientSideTerminator); pos != std::string::npos)
+	if (const auto pos = findClientSideMarker(text); pos != std::string::npos)
 		std::advance(clientside, pos);
 	else
 		clientside = text.end();
@@ -454,7 +465,7 @@ std::string Script::minify(const std::string& src) noexcept
 	if (const auto server = BabyDI::Get<Server>(); server && server->hasNPCServer())
 	{
 		// No clientside?  Just return the whole script.
-		const auto clientsidePos = srcView.find(clientSideTerminator);
+		const auto clientsidePos = findClientSideMarker(srcView);
 		if (clientsidePos == std::string_view::npos)
 			onlyRemoveCarriageReturn = true;
 
@@ -553,7 +564,7 @@ void Script::split(std::string& source) noexcept
 		hasServerSide = false;
 
 
-	if (hasServerSide && source.find(clientSideTerminator) == std::string::npos && source.find("//#SERVERSIDE") == std::string::npos
+	if (hasServerSide && findClientSideMarker(source) == std::string::npos && source.find("//#SERVERSIDE") == std::string::npos
 		&& source.find("function ") == std::string::npos)
 	{
 		static constexpr std::array<std::string_view, 30> clientOnly = {
@@ -580,7 +591,7 @@ void Script::split(std::string& source) noexcept
 
 	if (hasServerSide)
 	{
-		const auto clientPos = source.find(clientSideTerminator);
+		const auto clientPos = findClientSideMarker(source);
 		const auto serverPos = clientPos == std::string::npos ? std::string::npos : source.find("//#SERVERSIDE", clientPos);
 		if (serverPos != std::string::npos)
 		{
@@ -618,7 +629,7 @@ void Script::split(std::string& source) noexcept
 	}
 
 	// Split the code into clientside and serverside.
-	if (const auto clientSep = source.find(clientSideTerminator); clientSep != std::string::npos)
+	if (const auto clientSep = findClientSideMarker(source); clientSep != std::string::npos)
 	{
 		auto endOfLine = source.find('\n', clientSep);
 		if (endOfLine == std::string::npos)
@@ -656,7 +667,7 @@ static std::string gs1CacheKey(std::string_view src)
 static const std::string& translatedClientScript(std::string_view original)
 {
 	std::string_view src;
-	if (const auto sep = original.find(clientSideTerminator); sep != std::string_view::npos)
+	if (const auto sep = findClientSideMarker(original); sep != std::string_view::npos)
 	{
 		const auto eol = original.find('\n', sep);
 		src = eol == std::string_view::npos ? std::string_view{} : original.substr(eol + 1);

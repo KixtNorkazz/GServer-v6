@@ -24,6 +24,7 @@
 #include <scripting/ScriptClass.h>
 #include <scripting/gs1/ScriptEngineGS1.h>
 #include <scripting/gs2/GS2ServerHost.h>
+#include <scripting/gs2/GS2Socket.h>
 #ifdef __linux__
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -1314,6 +1315,7 @@ void GS2ServerHost::scriptedObjectCreated(const gs2vm::ObjectPtr& obj)
 
 void GS2ServerHost::destroyObject(const gs2vm::ObjectPtr& obj)
 {
+	socketDestroyed(obj.get());
 	std::erase_if(m_named, [&](const auto& kv) { return kv.second.lock() == obj; });
 	auto* t = dynamic_cast<gs2vm::ThisObject*>(obj.get());
 	if (t && t->owned) t->owned->dead = true;
@@ -1585,6 +1587,7 @@ bool GS2ServerHost::builtin(Thread& th, const std::string& low, std::vector<Valu
 		return true;
 	}
 	if (low == "sendtonc") { m_server->sendToNC(text(arg(args, 0))); return true; }
+	if (low == "requesturl") { out = Value(makeHttpRequest(this, text(arg(args, 0)), th.instance ? th.instance->who : std::string{})); return true; }
 	if (low == "savelog2") { m_server->logToFile(text(arg(args, 0)), text(arg(args, 1))); return true; }
 	if (low == "strequals")
 	{
@@ -1989,7 +1992,7 @@ bool GS2ServerHost::builtin(Thread& th, const std::string& low, std::vector<Valu
 
 gs2vm::ObjectPtr GS2ServerHost::createObject(Thread& th, const std::string& type, std::vector<Value>& args)
 {
-	auto obj = gs2vm::Host::createObject(th, type, args);
+	auto obj = lower(type) == "tsocket" ? makeSocket(this, args) : gs2vm::Host::createObject(th, type, args);
 	if (!args.empty() && !args[0].isNull() && !text(args[0]).empty())
 		m_named[lower(text(args[0]))] = obj;
 	return obj;
@@ -2092,6 +2095,11 @@ void GS2ServerHost::wake(const std::string& target, const std::string& event)
 {
 	for (auto& [key, entry] : m_instances)
 		if (entry.instance) entry.instance->wake(target, event);
+	for (auto& w : m_scripted)
+		if (auto obj = w.lock(); obj)
+			if (auto* t = dynamic_cast<gs2vm::ThisObject*>(obj.get()); t && t->owned && !t->owned->dead) t->owned->wake(target, event);
+	for (auto& [pid, inst] : m_playerScripts)
+		if (inst && !inst->dead) inst->wake(target, event);
 }
 
 static const ScriptExecutionContext* mainContextOf(Server* server, const ScriptObject& owner)
@@ -2378,6 +2386,7 @@ gs2vm::ObjectPtr GS2ServerHost::sendPing(PlayerID id)
 
 void GS2ServerHost::update()
 {
+	pollSockets(this);
 	if (!m_pings.empty())
 	{
 		auto pings = std::move(m_pings);
