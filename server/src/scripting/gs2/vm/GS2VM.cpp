@@ -287,6 +287,7 @@ bool equal(const Value& a0, const Value& b0)
 		if (a.isStr() && b.isStr()) return lower(a.strRaw()) == lower(b.strRaw());
 		const Value& s = a.isStr() ? a : b;
 		const Value& o = a.isStr() ? b : a;
+		if (o.isNum() && s.strRaw().empty()) return o.numRaw() == 0;
 		if (o.isNum() && looksNumeric(s.strRaw())) return num(s) == o.numRaw();
 		return lower(text(a)) == lower(text(b));
 	}
@@ -297,6 +298,7 @@ bool equal(const Value& a0, const Value& b0)
 static bool sameItem(const Value& a, const Value& b)
 {
 	if (a.isStr() && b.isStr()) return a.strRaw() == b.strRaw();
+	if ((a.isStr() && a.strRaw().empty() && b.isNum()) || (b.isStr() && b.strRaw().empty() && a.isNum())) return false;
 	return equal(a, b);
 }
 
@@ -764,6 +766,14 @@ void Instance::reportUnknown(const std::string& what)
 {
 	if (reported.size() < 200 && reported.insert(lower(what)).second)
 		host->unknown(*this, what);
+}
+
+void Instance::reportMissing(Thread& th, const std::string& what)
+{
+	if (self)
+		if (Value v = self->get("scriptlogmissingfunctions"); !v.isNull() && !truth(v)) return;
+	if (reported.size() < 200 && reported.insert(lower(what)).second)
+		host->missingFunction(*this, what, th.frames.empty() ? th.event : th.frames.back().name);
 }
 
 static bool hasTopCode(const Program& program)
@@ -1728,8 +1738,11 @@ bool Instance::doCall(Thread& th, const Item& f, std::vector<Value>& args, Value
 			return false;
 		}
 		const bool onEmpty = r.obj.isNull() || (r.obj.isStr() && r.obj.strRaw().empty()) || (r.obj.isNum() && r.obj.numRaw() == 0);
-		if (!onEmpty)
-			reportUnknown((r.obj.isObj() ? r.obj.obj()->objType() : std::string{"value"}) + "." + r.name + "()");
+		{
+			std::string target = r.objRef && r.objRef->isRef() ? std::get<RefPtr>(r.objRef->v)->name : std::string{};
+			if (target.empty() && r.obj.isObj()) target = r.obj.obj()->objType();
+			reportMissing(th, target + "." + r.name);
+		}
 		if (std::getenv("GS2_DEBUG") != nullptr && host != nullptr)
 		{
 			auto shown = r.obj.isObj() ? r.obj.obj()->objType() : text(r.obj);
@@ -1737,7 +1750,7 @@ bool Instance::doCall(Thread& th, const Item& f, std::vector<Value>& args, Value
 			host->debug(*this, std::format("{}() on {} [{}] (member '{}') in event {}", r.name, onEmpty ? "an empty value" : "type " +
 				numText(typeCode(r.obj)), shown, r.objRef && r.objRef->isRef() ? std::get<RefPtr>(r.objRef->v)->name : std::string{}, th.event));
 		}
-		out = {};
+		out = Value(0.0);
 		return false;
 	}
 	std::string name;
@@ -1764,8 +1777,8 @@ bool Instance::doCall(Thread& th, const Item& f, std::vector<Value>& args, Value
 		return true;
 	}
 	if (self->call(th, name, args, out)) return false;
-	reportUnknown(name + "()");
-	out = {};
+	reportMissing(th, name);
+	out = Value(0.0);
 	return false;
 }
 
@@ -2211,7 +2224,7 @@ bool Instance::run(Thread& th)
 					if (container.isArr())
 					{
 						for (auto& e : container.arr()->items)
-							if (sameItem(x, e)) { r = true; break; }
+							if (sameItem(x, e) || (x.isNum() && x.numRaw() == 0 && e.isStr() && e.strRaw().empty())) { r = true; break; }
 					}
 					else if (container.isStr() && container.strRaw().find(',') != std::string::npos)
 					{

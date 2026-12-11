@@ -564,7 +564,7 @@ static int gs1TextIsExpr(const char *yt, int len)
 (?i:setzoomeffect)/\.{DIGIT}	{yylval->sval = yyextra->saveString(yytext, yyleng); yyextra->gs1Braces = 0;
 	if (!gs1AtStatementStart(YY_CURRENT_BUFFER_LVALUE->yy_ch_buf, yytext)) return T_IDENTIFIER;
 	yyextra->gs1Cmd = "setzoomeffect"; yyextra->gs1ArgIdx = 0; yyextra->gs1AfterList = false; yyextra->gs1Parens = 0; BEGIN(GS1ARG); return T_GS1CMD;}
-(?i:set|unset)[ \t]+/[A-Za-z_][A-Za-z0-9_.]*[ \t]*;	{int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0;
+(?i:set|unset)[ \t]+/[A-Za-z_][A-Za-z0-9_.]*[ \t]*[;}]	{int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0;
 	if (!gs1AtStatementStart(YY_CURRENT_BUFFER_LVALUE->yy_ch_buf, yytext)) { yyless(n); return T_IDENTIFIER; }
 	std::string w(yytext, n); for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 	yyextra->gs1Cmd = w; yyextra->gs1ArgIdx = 0; yyextra->gs1AfterList = false; yyextra->gs1Parens = 0; BEGIN(GS1ARG); return T_GS1CMD;}

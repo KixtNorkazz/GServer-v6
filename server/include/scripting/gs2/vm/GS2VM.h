@@ -258,6 +258,7 @@ public:
 	virtual bool builtin(Thread& th, const std::string& low, std::vector<Value>& args, Value& out) = 0;
 	virtual ObjectPtr createObject(Thread& th, const std::string& type, std::vector<Value>& args);
 	virtual void unknown(Instance& inst, const std::string& what) {}
+	virtual void missingFunction(Instance& inst, const std::string& what, const std::string& function) { unknown(inst, what); }
 	virtual void error(Instance& inst, const std::string& message) {}
 	virtual void debug(Instance& inst, const std::string& message) {}
 	virtual ProgramPtr loadClass(Instance& inst, const std::string& name) { return nullptr; }
@@ -360,6 +361,7 @@ private:
 	Value makevar(Thread& th, const std::string& path);
 	std::vector<Value> items(const Value& o);
 	void reportUnknown(const std::string& what);
+	void reportMissing(Thread& th, const std::string& what);
 };
 
 std::string formatString(std::string_view fmt, const std::vector<Value>& args);

@@ -1753,6 +1753,40 @@ bool GS2ServerHost::builtin(Thread& th, const std::string& low, std::vector<Valu
 		out = Value(static_cast<double>(low == "getimgwidth" ? w : h));
 		return true;
 	}
+	if (low == "urlencode" || low == "urldecode")
+	{
+		if (args.empty()) { out = Value(0.0); return true; }
+		const auto in = args.size() == 1 ? text(args[0]) : text(Value(makeArray(std::vector<Value>(args.begin(), args.end()))));
+		std::string r;
+		if (low == "urlencode")
+		{
+			static const char* hex = "0123456789ABCDEF";
+			for (const char ch : in)
+			{
+				const auto c = static_cast<unsigned char>(ch);
+				if (std::isalnum(c) || c == '*' || c == '-' || c == '.' || c == '_') r += ch;
+				else if (c == ' ') r += '+';
+				else { r += '%'; r += hex[c >> 4]; r += hex[c & 15]; }
+			}
+		}
+		else
+		{
+			const auto digit = [](char ch) { return ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1; };
+			for (size_t i = 0; i < in.size(); ++i)
+			{
+				if (in[i] == '+') r += ' ';
+				else if (in[i] == '%' && i + 2 < in.size())
+				{
+					const int hi = digit(in[i + 1]), lo = digit(in[i + 2]);
+					r += hi < 0 || lo < 0 ? '\0' : static_cast<char>(hi * 16 + lo);
+					i += 2;
+				}
+				else r += in[i];
+			}
+		}
+		out = Value(r);
+		return true;
+	}
 	if (low == "base64encode" || low == "base64decode")
 	{
 		static const char* tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -2009,6 +2043,13 @@ void GS2ServerHost::unknown(gs2vm::Instance& inst, const std::string& what)
 	const auto msg = std::format("GS2 server script '{}': {} is not supported yet", inst.who, what);
 	log::printLine(log::script, "{}", msg);
 	m_server->sendToNC(msg);
+}
+
+void GS2ServerHost::missingFunction(gs2vm::Instance& inst, const std::string& what, const std::string& function)
+{
+	const auto msg = std::format("Script: Function {} not found{} in script of {}", what, function.empty() ? std::string{} : " in function " + function, inst.who);
+	log::printLine(log::script, "{}", msg);
+	m_server->sendToRC(msg);
 }
 
 void GS2ServerHost::debug(gs2vm::Instance& inst, const std::string& message)

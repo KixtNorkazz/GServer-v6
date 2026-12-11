@@ -37,6 +37,7 @@ public:
 	bool builtin(gs2vm::Thread& th, const std::string& low, std::vector<gs2vm::Value>& args, gs2vm::Value& out) override;
 	gs2vm::ObjectPtr createObject(gs2vm::Thread& th, const std::string& type, std::vector<gs2vm::Value>& args) override;
 	void unknown(gs2vm::Instance& inst, const std::string& what) override;
+	void missingFunction(gs2vm::Instance& inst, const std::string& what, const std::string& function) override;
 	void error(gs2vm::Instance& inst, const std::string& message) override;
 	void debug(gs2vm::Instance& inst, const std::string& message) override;
 	gs2vm::ProgramPtr loadClass(gs2vm::Instance& inst, const std::string& name) override;

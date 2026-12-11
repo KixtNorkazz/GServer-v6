@@ -1128,8 +1128,13 @@ HandlePacketResult PlayerRC::msgPLI_RC_FILEBROWSER_START(CString& pPacket)
 	if (!account.lastFolderAccessed.ends_with('/'))
 		account.lastFolderAccessed += '/';
 
-	// Create the file system.
-	std::filesystem::directory_iterator dirs{account.lastFolderAccessed};
+	std::error_code dirError;
+	std::filesystem::directory_iterator dirs{account.lastFolderAccessed, dirError};
+	if (dirError)
+	{
+		dirs = std::filesystem::directory_iterator{};
+		sendPacket(CString() >> (char)PLO_RC_FILEBROWSER_MESSAGE << "Folder " << account.lastFolderAccessed << " does not exist on the server.");
+	}
 
 	// Construct the file list.
 	CString files;
@@ -1205,8 +1210,14 @@ HandlePacketResult PlayerRC::msgPLI_RC_FILEBROWSER_CD(CString& pPacket)
 
 	// Make sure our folder exists.
 	std::filesystem::path fsPath{account.lastFolderAccessed};
-	std::filesystem::create_directories(fsPath);
-	std::filesystem::directory_iterator dirs{fsPath};
+	std::error_code dirError;
+	std::filesystem::create_directories(fsPath, dirError);
+	std::filesystem::directory_iterator dirs{fsPath, dirError};
+	if (dirError)
+	{
+		dirs = std::filesystem::directory_iterator{};
+		sendPacket(CString() >> (char)PLO_RC_FILEBROWSER_MESSAGE << "Folder " << account.lastFolderAccessed << " cannot be opened on the server.");
+	}
 
 	// Construct the file list.
 	// file packet: {CHAR name_length}{STRING name}{CHAR rights_length}{STRING rights}{INT5 file_size}{INT5 file_mod_time}
