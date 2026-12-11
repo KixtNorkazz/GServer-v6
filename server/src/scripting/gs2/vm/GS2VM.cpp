@@ -1291,22 +1291,16 @@ void Instance::setRef(Thread& th, const Ref& r, const Value& v)
 					setRef(th, *store, o);
 					if (listText)
 					{
-						bool inLoop = false;
 						if (!th.frames.empty())
 							for (auto it = th.frames.back().foreachBind.begin(); it != th.frames.back().foreachBind.end(); ++it)
 							{
 								auto& bind = it->second;
 								if (!bind.target || !bind.target->isRef() || !sameVariable(*std::get<RefPtr>(bind.target->v), *store)) continue;
 								if (bind.source && bind.index < bind.source->items.size())
-									if (auto& el = bind.source->items[bind.index]; el.isStr() && el.strRaw() == bind.original) { el = o; inLoop = true; }
+									if (auto& el = bind.source->items[bind.index]; el.isStr() && el.strRaw() == bind.original) el = o;
 								th.frames.back().foreachBind.erase(it);
 								break;
 							}
-						if (std::getenv("GS2_DEBUG") != nullptr && host != nullptr)
-						{
-							host->debug(*this, std::format("index assignment makes a text a list: {}[{}] = {}{} in event {}", store->name, text(r.index), text(v).substr(0, 30),
-								inLoop ? " (for-each row written back)" : "", th.event));
-						}
 					}
 					return;
 				}
@@ -1328,14 +1322,6 @@ void Instance::setRef(Thread& th, const Ref& r, const Value& v)
 			}
 			else if (o.isObj())
 				o.obj()->set(text(r.index), v);
-			else if (std::getenv("GS2_DEBUG") != nullptr && host != nullptr)
-			{
-				const std::string var = r.container && r.container->origin ? r.container->origin->name : std::string{};
-				std::string shown = text(o);
-				if (shown.size() > 50) shown = shown.substr(0, 50) + "...";
-				host->debug(*this, std::format("index assignment on a {} has no effect: {}[{}] = {} (value '{}') in event {}", o.isStr() ? "text" : "number",
-					var.empty() ? std::string{"?"} : var, text(r.index), text(v).substr(0, 30), shown, th.event));
-			}
 			return;
 		}
 	}
@@ -2186,16 +2172,8 @@ bool Instance::run(Thread& th)
 				}
 				case op::NOT: push(Value::boolean(!truth(popVal()))); break;
 				case op::UNARYSUB: push(Value(-popNum())); break;
-				case op::EQ: case op::NEQ:
-				{
-					Value b = popVal(), a = popVal();
-					if (std::getenv("GS2_DEBUG") != nullptr && host != nullptr && (a.isNull() || b.isNull()))
-						if (const Value& other = a.isNull() ? b : a; other.isArr() && other.arr()->items.empty())
-							host->debug(*this, std::format("null {} empty list is {} (an empty list is not null) in event {}", o.code == op::EQ ? "==" : "!=",
-								o.code == op::EQ ? "false" : "true", th.event));
-					push(Value::boolean(o.code == op::EQ ? equal(a, b) : !equal(a, b)));
-					break;
-				}
+				case op::EQ: { Value b = popVal(), a = popVal(); push(Value::boolean(equal(a, b))); break; }
+				case op::NEQ: { Value b = popVal(), a = popVal(); push(Value::boolean(!equal(a, b))); break; }
 				case op::LT: case op::GT: case op::LTE: case op::GTE:
 				{
 					Value b = popVal(), a = popVal();

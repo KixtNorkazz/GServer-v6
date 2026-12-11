@@ -77,6 +77,7 @@ Compared with GServer-v2 `beta4` (merged up to `fd46f2b7`):
 - **GS1 engine, behaviour:** `#c`, `#g` and the other character codes are read from the player who started the event;
   `sleep` is kept per NPC; `setimgpart` with a 0x0 part keeps the image size as the touch area; `blockagain` also ends
   `drawoverplayer` / `drawunderplayer`.
+- **Server functions:** `TSocket` and `requesturl`.
 - **GS1 to GS2 fallback:** a server part the GS1 engine refuses that holds quoted GS2 text runs in the GS2 VM.
 - **Events:** `playertouchsme` uses the NPC's event box; `triggeraction` names are matched in lower case, and `serverside`
   actions also reach the NPCs at the position.
@@ -92,14 +93,14 @@ Compared with GServer-v2 `beta4` (merged up to `fd46f2b7`):
 
 ### What is missing
 
-- **Server functions:** about 60 names that scripts call do not exist yet. The largest are `requestsql` / `requestsql2`,
-  `requesturl`, `TSocket`, `urlencode` / `urldecode` and `loadini2` / `saveini`.
-- **VM against the v6 client:** 38 of 866 comparison tests differ (text used as a list, `type()`, a call to an unknown
-  function, the power operator, `null == {}`).
+- **Server functions:** about 40 names that scripts call do not exist yet. The largest are `requestsql` / `requestsql2`,
+  `urlencode` / `urldecode`, server-side `TDrawingPanel` and `loadini2` / `saveini`.
+- **VM against the v6 client:** 37 of 866 comparison tests differ (text used as a list, `type()`, a call to an unknown
+  function, the power operator).
 - **GS1 engine:** behaviour has only been checked for events, functions and message codes; the commands are not done.
   Open points: `int()` truncates where the v6 client rounds down, `onwall` / `onwater` depend on `newtilesetlevels`, a `*`
   inside a variable name (`clientr.*name`) is refused, and an RC has the level name `" "`, so `#F` is never empty.
 - **Compiler:** a few old GS1 forms are parked because it is not known whether Graal accepted them.
 - **Security:** the rights checks around script-driven file, weapon and database access are not finished. Run it for
   trusted players only.
-- **Play testing:** far from every change has been seen in play.
+- **Play testing:** not all changes has been seen in play.
