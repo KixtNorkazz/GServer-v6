@@ -53,6 +53,7 @@ static bool gs1HasTextCode(const std::string& t)
 }
 static int gs1TextArg(const std::string& cmd, int idx)
 {
+	if (cmd == "setcharprop") return idx == 0 ? 0 : -1;
 	if (cmd == "showimg" || cmd == "showimg2") return idx == 1 ? 0 : -1;
 	if (cmd == "setcharani" || cmd == "setani" || cmd == "playersetani") return idx == 1 ? 0 : -1;
 	if (cmd == "setstring") return idx == 1 ? 1 : (idx == 0 ? 0 : -1);
@@ -571,7 +572,7 @@ static int gs1TextIsExpr(const char *yt, int len)
 	static const std::unordered_set<std::string> nameFirst = {"join", "loadmap", "play", "playersetani", "playlooped", "puthorse", "replaceani", "setani", "setcharani", "setgif", "setimg", "setlevel", "setlevel2", "showani"};
 	if (!gs1AtStatementStart(YY_CURRENT_BUFFER_LVALUE->yy_ch_buf, yytext)) { yyless(n); return T_IDENTIFIER; }
 	yyextra->gs1Cmd = w; yyextra->gs1ArgIdx = 0; yyextra->gs1AfterList = false; yyextra->gs1Parens = 0;
-	if (w == "play" || w == "playlooped") BEGIN(GS1PLAY); else if (nameFirst.contains(w)) BEGIN(GS1NAME); else if (w == "setstring") BEGIN(GS1TEXT); else BEGIN(GS1ARG); } return T_GS1CMD;}
+	if (w == "play" || w == "playlooped") BEGIN(GS1PLAY); else if (nameFirst.contains(w)) BEGIN(GS1NAME); else if (w == "setstring" || w == "setcharprop") BEGIN(GS1TEXT); else BEGIN(GS1ARG); } return T_GS1CMD;}
 (?i:blockagain|blockagainlocal|removetiledefs|canwarp|canwarp2|disablemap|disablepause|disableselectweapons|enablemap|enablepause|enableselectweapons|removecompus|shootball|timereverywhere|timershow|updateterrain|canbecarried|canbepulled|canbepushed|cannotbecarried|cannotbepulled|cannotbepushed|destroy|detachplayer|disabledefmovement|disableweapons|dontblock|dontblocklocal|drawaslight|drawoverplayer|drawunderplayer|enabledefmovement|enablefeatures|enableweapons|followplayer|freezeplayer2|hide|hidelocal|hideplayer|hidesword|noplayerkilling|resetfocus|show|showcharacter|showlocal|showstats|stopmidi|stopsound|takeplayercarry|takeplayerhorse|throwcarry|toinventory|unfreezeplayer)[ \t]*/[ \t\r\n]*[;}] {int n = yyleng; while (n > 0 && (yytext[n - 1] == ' ' || yytext[n - 1] == '\t')) --n; yylval->sval = yyextra->saveString(yytext, n); yyextra->gs1Braces = 0; yyextra->gs1Cmd.clear(); BEGIN(GS1ARG); return T_GS1CMD0;}
 
 0x{HEXNUM}+			{yylval->ival = std::stoul(yytext, nullptr, 16); return T_INT;}

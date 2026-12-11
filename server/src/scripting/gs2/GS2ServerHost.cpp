@@ -175,6 +175,10 @@ struct ServerOptionsObject : gs2vm::Object
 	}
 };
 
+static PlayerPtr currentPlayer(Thread& th);
+static NPCPtr currentNPC(Thread& th);
+static std::pair<double, double> gmapBase(const LevelPtr& lv, const NPCPtr& npc, const PlayerPtr& pl);
+
 struct LevelObject : gs2vm::Object
 {
 	std::string name;
@@ -243,7 +247,9 @@ struct LevelObject : gs2vm::Object
 		std::string body{string::trim(text(args.size() > 2 ? args[2] : Value{}))};
 		if (body.size() >= 2 && body.front() == '{' && body.back() == '}') body = body.substr(1, body.size() - 2);
 		if (body.find("//#CLIENTSIDE") == std::string::npos) body += "\n//#CLIENTSIDE\n";
-		const float x = static_cast<float>(num(args.size() > 0 ? args[0] : Value{})), y = static_cast<float>(num(args.size() > 1 ? args[1] : Value{}));
+		const auto caller = currentNPC(th);
+		const auto [bx, by] = gmapBase(lv, caller, caller ? PlayerPtr{} : currentPlayer(th));
+		const float x = static_cast<float>(num(args.size() > 0 ? args[0] : Value{}) + bx), y = static_cast<float>(num(args.size() > 1 ? args[1] : Value{}) + by);
 		if (const auto npc = g_host->server()->getNPCServer()->addNPC({}, body, lv, TilePosition{x, y}); npc)
 		{
 			out = g_host->npcValue(npc->id);
