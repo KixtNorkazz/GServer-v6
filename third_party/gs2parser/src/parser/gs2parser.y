@@ -115,7 +115,9 @@ typedef void* yyscan_t;
 %type<exprListNode> expr_arraylist
 %type<stmtIfNode> stmt_if stmt_if_extension
 %type<stmtBlock> stmt_list
-%type<stmtNode> stmt
+%type<stmtNode> stmt stmt_bracedcall
+%type<stmtNode> stmt_open stmt_open_ctl
+%type<stmtIfNode> stmt_open_if_extension
 %type<stmtNode> stmt_ret stmt_break stmt_continue stmt_expr stmt_gs1cmd stmt_dowhile
 %type<exprList> gs1_args
 %type<exprNode> gs1_arg
@@ -191,6 +193,8 @@ stmt_list:
 stmt_block:
 	'{' stmt_list '}'		{ $$ = $2; }
 	| '{' '}'				{ $$ = parser->alloc<StatementBlock>(); }
+	| '{' stmt_list stmt_open '}'	{ $$ = $2; if ($3) $$->append($3); }
+	| '{' stmt_open_ctl '}'			{ $$ = parser->alloc<StatementBlock>(); if ($2) $$->append($2); }
 	;
 
 stmt:
@@ -211,6 +215,7 @@ stmt:
 	| decl_enum				{ $$ = nullptr; }
 	| stmt_gs1cmd			{ $$ = $1; }
 	| stmt_fndecl 			{ $$ = $1; }
+	| stmt_bracedcall		{ $$ = $1; }
 	;
 
 stmt_if:
@@ -223,6 +228,27 @@ stmt_if_extension:
 	| '(' expr ')' stmt T_KWELSEIF stmt_if_extension		{ $$ = parser->alloc<StatementIfNode>($2, parser->orEmpty($4), $6); }
 	;
 	
+stmt_open:
+	expr_list												{ $$ = parser->callWithoutSemicolon($1); }
+	| stmt_open_ctl											{ $$ = $1; }
+	;
+
+stmt_open_ctl:
+	T_KWIF stmt_open_if_extension							{ $$ = $2; }
+	| T_KWWHILE '(' expr ')' stmt_open						{ $$ = parser->alloc<StatementWhileNode>($3, parser->orEmpty($5)); }
+	| T_KWWITH '(' expr ')' stmt_open						{ $$ = parser->alloc<StatementWithNode>($3, parser->orEmpty($5)); }
+	| T_KWFOR '(' expr ';' expr ';' expr ')' stmt_open		{ $$ = parser->alloc<StatementForNode>($3, $5, $7, parser->orEmpty($9)); }
+	| T_KWFOR '(' ';' expr ';' expr ')' stmt_open			{ $$ = parser->alloc<StatementForNode>(nullptr, $4, $6, parser->orEmpty($8)); }
+	| T_KWFOR '(' expr ';' expr ';' expr ';' ')' stmt_open	{ $$ = parser->alloc<StatementForNode>($3, $5, $7, parser->orEmpty($10)); }
+	| T_KWFOR '(' expr ':' expr ')' stmt_open				{ $$ = parser->alloc<StatementForEachNode>($3, $5, parser->orEmpty($7)); }
+	;
+
+stmt_open_if_extension:
+	'(' expr ')' stmt_open									{ $$ = parser->alloc<StatementIfNode>($2, parser->orEmpty($4)); }
+	| '(' expr ')' stmt T_KWELSE stmt_open					{ $$ = parser->alloc<StatementIfNode>($2, parser->orEmpty($4), parser->orEmpty($6)); }
+	| '(' expr ')' stmt T_KWELSEIF stmt_open_if_extension	{ $$ = parser->alloc<StatementIfNode>($2, parser->orEmpty($4), $6); }
+	;
+
 stmt_expr:
 	';'						{ $$ = 0; }
 	| expr ';'				{ $$ = $1; }
@@ -476,6 +502,10 @@ expr_arraylist:
 	'{' expr_list '}' 							{ $$ = parser->alloc<ExpressionListNode>($2); }
 	| '{' expr_list ',' '}' 					{ $$ = parser->alloc<ExpressionListNode>($2); }
 	| T_EMPTYLIST								{ $$ = parser->alloc<ExpressionListNode>(nullptr); }
+	;
+
+stmt_bracedcall:
+	'{' expr_list '}'							{ auto *block = parser->alloc<StatementBlock>(); if (auto *call = parser->callWithoutSemicolon($2)) block->append(call); $$ = block; }
 	;
 
 expr_cast:

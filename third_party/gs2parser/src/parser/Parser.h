@@ -99,6 +99,7 @@ class ParserContext
 		ExpressionNode * makeGs1SCode(std::string *raw);
 		StatementNode * orEmpty(StatementNode *body) { return body ? body : static_cast<StatementNode *>(alloc<StatementBlock>()); }
 		StatementNode * commaStatement(std::vector<ExpressionNode *> *first, ExpressionNode *last);
+		StatementNode * callWithoutSemicolon(std::vector<ExpressionNode *> *list);
 		void declareFunction(const std::string& name);
 		ExpressionBinaryOpNode * makeAssign(ExpressionNode *left, ExpressionNode *right);
 		void addConstant(const std::string& ident, ExpressionIdentifierNode *node);

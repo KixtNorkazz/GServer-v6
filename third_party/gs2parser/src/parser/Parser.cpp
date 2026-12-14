@@ -1261,6 +1261,31 @@ void ParserContext::declareFunction(const std::string& name)
 		addParserError(std::format("function {} redefined", name));
 }
 
+StatementNode * ParserContext::callWithoutSemicolon(std::vector<ExpressionNode *> *list)
+{
+	ExpressionNode *only = list->size() == 1 ? list->front() : nullptr;
+	delete list;
+	while (only != nullptr && only->NodeType() == ExpressionListNode::NodeName)
+	{
+		auto *inner = static_cast<ExpressionListNode *>(only);
+		only = inner->args.size() == 1 ? inner->args.front() : nullptr;
+	}
+	bool isCall = only != nullptr && only->NodeType() == ExpressionFnCallNode::NodeName;
+	if (isCall)
+	{
+		auto *call = static_cast<ExpressionFnCallNode *>(only);
+		std::string name = call->funcExpr != nullptr ? call->funcExpr->toString() : std::string();
+		for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		if (name == "setshape2" || name == "showpoly" || name == "putnpc2") isCall = false;
+	}
+	if (!isCall)
+	{
+		addParserError("missing semicolon");
+		return nullptr;
+	}
+	return only;
+}
+
 void ParserContext::addParserError(const std::string& errmsg)
 {
 	assert(inputStringPtr != nullptr);
