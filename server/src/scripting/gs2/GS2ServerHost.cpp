@@ -24,6 +24,7 @@
 #include <scripting/ScriptClass.h>
 #include <scripting/gs1/ScriptEngineGS1.h>
 #include <scripting/gs2/GS2ServerHost.h>
+#include <scripting/gs2/GS2DrawingPanel.h>
 #include <scripting/gs2/GS2Socket.h>
 #ifdef __linux__
 #include <netinet/in.h>
@@ -1194,10 +1195,10 @@ bool GS2ServerHost::folderRightsGate(const std::string& graalPath, bool write, b
 				write ? "write" : "read", graalPath, who.empty() ? "?" : who,
 				mode == "log" ? (builtinDenied ? ", also denied today" : ", allowed today") : ""));
 	}
-	const bool allow = mode == "on" ? rightsOk : !builtinDenied;
+	const bool allow = !builtinDenied && (mode != "on" || rightsOk);
 	if (!allow)
-		reportFileDenied(graalPath, write, who, mode == "on" ? std::format("no {} folder right of (npcserver) covers it", write ? "rw" : "r")
-		                                                     : "built-in list of server files/folders");
+		reportFileDenied(graalPath, write, who, builtinDenied ? "built-in list of server files/folders"
+		                                                      : std::format("no {} folder right of (npcserver) covers it", write ? "rw" : "r"));
 	return allow;
 }
 
@@ -1209,12 +1210,14 @@ std::optional<std::filesystem::path> GS2ServerHost::safePath(const std::string& 
 	std::string graalPath = p;
 	while (graalPath.starts_with("./")) graalPath.erase(0, 2);
 	if (graalPath.size() >= 6 && lower(graalPath.substr(0, 6)) == "world/") graalPath = "levels/" + graalPath.substr(6);
-	const bool fromLevels = p.size() >= 7 && lower(p.substr(0, 7)) == "levels/";
-	if (fromLevels) p = "world/" + p.substr(7);
+	const bool fromLevels = (p.size() >= 7 && lower(p.substr(0, 7)) == "levels/") || lower(p) == "levels";
+	if (fromLevels) p = "world" + p.substr(6);
 	const auto rel = std::filesystem::path(p).lexically_normal();
 	if (rel.empty() || rel.is_absolute() || rel.has_root_name()) { reportFileDenied(graalPath, write, who, "not a path inside the server folder"); return std::nullopt; }
 	for (const auto& part : rel)
 		if (part == "..") { reportFileDenied(graalPath, write, who, "\"..\" leads out of the server folder"); return std::nullopt; }
+	if (const auto worked = rel.generic_string(); worked != ".")
+		graalPath = lower(worked.substr(0, 6)) == "world/" ? "levels/" + worked.substr(6) : lower(worked) == "world" ? std::string{"levels"} : worked;
 	const auto first = lower(rel.begin()->string());
 	bool builtinDenied = first == "config" || (write && (first == "accounts" || first == "weapons" || first == "scripts"));
 	if (write && !builtinDenied)
@@ -1300,13 +1303,23 @@ std::vector<std::string> GS2ServerHost::listFiles(gs2vm::Instance& inst, const s
 	if (!safePath((dir == "." ? std::string{} : dir + "/") + (mask.empty() ? std::string{"*"} : mask), false, inst.who)) return out;
 	std::error_code ec;
 	if (!std::filesystem::is_directory(*p, ec)) return out;
+	static const std::set<std::string> unlisted{"accounts", "weapons", "logs", "config"};
+	auto firstPart = [](const std::filesystem::path& rel) { return rel.empty() ? std::string{} : lower(rel.begin()->string()); };
+	const auto inRoot = p->lexically_relative(m_root).lexically_normal();
+	if (const auto first = firstPart(inRoot); first != "." && unlisted.contains(first))
+	{
+		reportFileDenied(dir + "/" + (mask.empty() ? std::string{"*"} : mask), false, inst.who, "the files of this folder are not listed");
+		return out;
+	}
+	const bool fromRoot = inRoot.empty() || inRoot == ".";
 	auto add = [&](const std::filesystem::directory_entry& e, const std::filesystem::path& rel) {
 		if (out.size() >= gs2vm::MaxArray) return;
+		if (fromRoot && rel.has_parent_path() && unlisted.contains(firstPart(rel))) return;
 		if (e.is_regular_file(ec) && wildcardMatch(mask.empty() ? "*" : mask, e.path().filename().string())) out.push_back(rel.generic_string());
 	};
 	if (recursive)
 		for (auto it = std::filesystem::recursive_directory_iterator(*p, ec); !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec))
-			add(*it, std::filesystem::relative(it->path(), *p, ec));
+			add(*it, it->path().lexically_relative(*p));
 	else
 		for (auto it = std::filesystem::directory_iterator(*p, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec))
 			add(*it, it->path().filename());
@@ -1322,6 +1335,7 @@ void GS2ServerHost::scriptedObjectCreated(const gs2vm::ObjectPtr& obj)
 void GS2ServerHost::destroyObject(const gs2vm::ObjectPtr& obj)
 {
 	socketDestroyed(obj.get());
+	drawingPanelDestroyed(obj.get());
 	std::erase_if(m_named, [&](const auto& kv) { return kv.second.lock() == obj; });
 	auto* t = dynamic_cast<gs2vm::ThisObject*>(obj.get());
 	if (t && t->owned) t->owned->dead = true;
@@ -1681,9 +1695,33 @@ bool GS2ServerHost::builtin(Thread& th, const std::string& low, std::vector<Valu
 	}
 	if (low == "fileexists")
 	{
-		const auto p = safePath(text(arg(args, 0)), false, who);
+		std::string name = text(arg(args, 0));
+		const auto p = safePath(name, false, who);
 		std::error_code ec;
-		out = Value::boolean(p && std::filesystem::exists(*p, ec));
+		bool found = p && std::filesystem::exists(*p, ec);
+		if (!found && p)
+		{
+			std::ranges::replace(name, '\\', '/');
+			while (name.starts_with("./")) name.erase(0, 2);
+			if (!name.empty() && name.find('/') == std::string::npos && name != "." && name != "..")
+				if (const auto* info = m_server->getFileSystem().infoi(fs::FileCategory::ALL, name); info != nullptr)
+					found = std::filesystem::exists(info->file, ec);
+		}
+		out = Value::boolean(found);
+		return true;
+	}
+	if (low == "findfiles")
+	{
+		std::string pattern = text(arg(args, 0));
+		std::ranges::replace(pattern, '\\', '/');
+		const auto slash = pattern.rfind('/');
+		const std::string dir = slash == std::string::npos ? std::string{"levels"} : pattern.substr(0, slash);
+		const std::string mask = slash == std::string::npos ? pattern : pattern.substr(slash + 1);
+		std::vector<Value> found;
+		if (th.instance && !mask.empty())
+			for (auto& f : listFiles(*th.instance, dir + "/" + mask, (static_cast<int>(num(arg(args, 1))) & 1) != 0))
+				found.emplace_back(dir + "/" + f);
+		out = Value(makeArray(std::move(found)));
 		return true;
 	}
 	if (low == "deletefile")
@@ -2032,7 +2070,8 @@ bool GS2ServerHost::builtin(Thread& th, const std::string& low, std::vector<Valu
 
 gs2vm::ObjectPtr GS2ServerHost::createObject(Thread& th, const std::string& type, std::vector<Value>& args)
 {
-	auto obj = lower(type) == "tsocket" ? makeSocket(this, args) : gs2vm::Host::createObject(th, type, args);
+	const auto lowType = lower(type);
+	auto obj = lowType == "tsocket" ? makeSocket(this, args) : lowType == "tdrawingpanel" ? makeDrawingPanel(this, args) : gs2vm::Host::createObject(th, type, args);
 	if (!args.empty() && !args[0].isNull() && !text(args[0]).empty())
 		m_named[lower(text(args[0]))] = obj;
 	return obj;

@@ -2003,7 +2003,9 @@ bool Instance::run(Thread& th)
 					if (stack.size() < 3) { fr->foreachDepth.erase(at); jump(o.number); break; }
 					const auto idx = static_cast<long long>(num(val(th, stack[stack.size() - 1])));
 					const Value source = val(th, stack[stack.size() - 2]);
-					auto list = items(source);
+					std::vector<Value> made;
+					if (!source.isArr()) made = items(source);
+					const std::vector<Value>& list = source.isArr() ? source.arr()->items : made;
 					if (idx < 0 || idx >= static_cast<long long>(list.size()))
 					{
 						fr->foreachDepth.erase(at);
@@ -2012,7 +2014,7 @@ bool Instance::run(Thread& th)
 					else
 					{
 						Item target = stack[stack.size() - 3];
-						const Value& el = list[static_cast<size_t>(idx)];
+						const Value el = list[static_cast<size_t>(idx)];
 						assignItem(th, target, el);
 						if (source.isArr() && el.isStr() && (el.strRaw().find(',') != std::string::npos || (!el.strRaw().empty() && el.strRaw().front() == '"')))
 							fr->foreachBind[at] = Frame::ForeachBind{source.arr(), static_cast<size_t>(idx), el.strRaw(), std::make_shared<Item>(target)};
