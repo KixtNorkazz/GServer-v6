@@ -54,13 +54,20 @@ bool exBodyColorsEnabled()
 
 ////////////////////////////////////////////////////////////////////////////////
 
+static std::string wireText(const std::string_view text)
+{
+	std::string out{text};
+	std::ranges::replace(out, '\n', '\xa7');
+	return out;
+}
+
 // -----------------------------------------------
 // PropertyString
 
 CString PropertyString::serialize() const
 {
 	const auto len = std::clamp(value.length(), 0ZU, MAX_LENGTH_BEFORE_OVERFLOW);
-	return CString() >> (char)len << std::string_view{value}.substr(0, len);
+	return CString() >> (char)len << std::string_view{wireText(std::string_view{value}.substr(0, len))};
 }
 
 void PropertyString::deserialize(CString& data)
@@ -84,7 +91,7 @@ std::format_context::iterator PropertyString::format(std::format_context& ctx) c
 CString PropertyLongString::serialize() const
 {
 	const auto len = std::clamp(value.length(), 0ZU, 28767ZU);
-	return CString() >> (short)len << std::string_view{value}.substr(0, len);
+	return CString() >> (short)len << std::string_view{wireText(std::string_view{value}.substr(0, len))};
 }
 
 void PropertyLongString::deserialize(CString& data)
@@ -104,7 +111,7 @@ CString PropertySwordPower::serialize() const
 		return CString() >> (char)powerVal;
 
 	const auto len = std::clamp(image.length(), 0ZU, Limits::SwordImageLength);
-	return CString() >> (char)(powerVal + 30) >> (char)len << std::string_view{image}.substr(0, len);
+	return CString() >> (char)(powerVal + 30) >> (char)len << std::string_view{wireText(std::string_view{image}.substr(0, len))};
 }
 
 void PropertySwordPower::deserialize(CString& data)
@@ -165,7 +172,7 @@ CString PropertyShieldPower::serialize() const
 		return CString() >> (char)powerVal;
 
 	const auto len = std::clamp(image.length(), 0ZU, Limits::ShieldImageLength);
-	return CString() >> (char)(powerVal + 10) >> (char)len << std::string_view{image}.substr(0, len);
+	return CString() >> (char)(powerVal + 10) >> (char)len << std::string_view{wireText(std::string_view{image}.substr(0, len))};
 }
 
 void PropertyShieldPower::deserialize(CString& data)
@@ -230,14 +237,14 @@ CString PropertyGaniOrBowGif::serialize() const
 			return CString() >> (char)preset;
 
 		const auto len = std::clamp(image.length(), 0ZU, Limits::BowImageLength);
-		return CString() >> (char)(10 + len) << std::string_view{image}.substr(0, len);
+		return CString() >> (char)(10 + len) << std::string_view{wireText(std::string_view{image}.substr(0, len))};
 	}
 
 	if (!gani.has_value())
 		return CString() >> (char)0;
 
 	const auto len = std::clamp(gani->length(), 0ZU, Limits::GaniLength);
-	return CString() >> (char)len << std::string_view{*gani}.substr(0, len);
+	return CString() >> (char)len << std::string_view{wireText(std::string_view{*gani}.substr(0, len))};
 }
 
 void PropertyGaniOrBowGif::deserialize(CString& data)
@@ -303,7 +310,7 @@ CString PropertyHeadGif::serialize() const
 
 	auto& headImage = std::get<std::string>(image);
 	const auto len = std::clamp(headImage.length(), 0ZU, Limits::HeadImageLength);
-	return CString() >> (char)(100 + len) << std::string_view{headImage}.substr(0, len);
+	return CString() >> (char)(100 + len) << std::string_view{wireText(std::string_view{headImage}.substr(0, len))};
 }
 
 void PropertyHeadGif::deserialize(CString& data)

@@ -302,6 +302,11 @@ static bool assignmentIsArgument(ExpressionBinaryOpNode *node)
 	return call && std::find(call->args.begin(), call->args.end(), node) != call->args.end();
 }
 
+static bool assignmentIsReturned(ExpressionBinaryOpNode *node)
+{
+	return node->parent && node->parent->NodeType() == StatementReturnNode::NodeName && static_cast<StatementReturnNode *>(node->parent)->expr == node;
+}
+
 void GS2CompilerVisitor::emitCompoundOldValue(ExpressionNode *left)
 {
 	const auto type = left->expressionType();
@@ -506,7 +511,7 @@ void GS2CompilerVisitor::Visit(ExpressionBinaryOpNode *node)
 				opCode = opcode::OP_ASSIGN;
 
 			byteCode.emit(opCode);
-			if (assignmentValueUsed(node))
+			if (assignmentValueUsed(node) || assignmentIsReturned(node))
 				emitTargetValue(node->left);
 			return;
 		}
@@ -535,7 +540,7 @@ void GS2CompilerVisitor::Visit(ExpressionBinaryOpNode *node)
 				opCode = opcode::OP_ASSIGN;
 
 			byteCode.emit(opCode);
-			if (assignmentValueUsed(node))
+			if (assignmentValueUsed(node) || assignmentIsReturned(node))
 				emitTargetValue(node->left);
 			return;
 		}
@@ -579,7 +584,7 @@ void GS2CompilerVisitor::Visit(ExpressionBinaryOpNode *node)
 				opCode = opcode::Opcode::OP_ARRAY_MULTIDIM_ASSIGN;
 
 			byteCode.emit(opCode);
-			if (assignmentIsArgument(node))
+			if (assignmentIsArgument(node) || assignmentIsReturned(node))
 				emitTargetValue(node->left);
 			return;
 		}
