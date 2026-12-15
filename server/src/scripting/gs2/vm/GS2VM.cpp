@@ -1190,7 +1190,7 @@ Value Instance::readName(Thread& th, const std::string& name)
 	{
 		auto& fr = th.frames.back();
 		if (auto v = fr.temp->vars.find(low); v != fr.temp->vars.end()) return v->second;
-		if (low == "params") return Value(makeArray(fr.args));
+		if (low == "params") return Value(makeArray(th.frames.front().args));
 		if (low == "temp") return Value(ObjectPtr{fr.temp});
 	}
 	if (low == "this") return thisValue(th);
@@ -1865,7 +1865,7 @@ bool Instance::run(Thread& th)
 					break;
 				}
 				case op::TEMP: push(Value(ObjectPtr{fr->temp})); break;
-				case op::PARAMS: push(Value(makeArray(fr->args))); break;
+				case op::PARAMS: push(Value(makeArray(th.frames.front().args))); break;
 				case op::MEMBER_ACCESS:
 				{
 					Item nm = pop();
@@ -2149,8 +2149,32 @@ bool Instance::run(Thread& th)
 					if (parts.size() >= 2)
 					{
 						Value base = readName(th, parts[0]);
+						RefPtr chain;
 						for (size_t k = 1; k + 1 < parts.size() && base.isObj(); ++k)
-							base = getAttr(base, parts[k]);
+						{
+							Value next = getAttr(base, parts[k]);
+							if (next.isNull())
+							{
+								chain = makeRef(Ref::MEMBER);
+								chain->name = parts[k];
+								chain->obj = base;
+								for (size_t j = k + 1; j < parts.size(); ++j)
+								{
+									auto r = makeRef(Ref::MEMBER);
+									r->name = parts[j];
+									r->obj = getRef(th, *chain);
+									r->objRef = std::make_shared<Item>(chain);
+									chain = std::move(r);
+								}
+								break;
+							}
+							base = std::move(next);
+						}
+						if (chain)
+						{
+							stack.emplace_back(std::move(chain));
+							break;
+						}
 						const auto& last = parts.back();
 						if (base.isObj())
 						{

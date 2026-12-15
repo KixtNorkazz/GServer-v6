@@ -98,7 +98,9 @@ typedef void* yyscan_t;
 %left '>' T_OPGREATERTHANEQUAL
 %left T_OPEQUALS T_OPNOTEQUALS T_KWIN
 %left '+' '-'
-%left '*' '/' '^' '%'
+%left '*' '/'
+%left '%'
+%left '^'
 %right '!' T_OPDECREMENT T_OPINCREMENT T_OPBWINVERT
 %left '.'
 

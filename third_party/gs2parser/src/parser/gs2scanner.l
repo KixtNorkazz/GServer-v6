@@ -7,6 +7,9 @@
 }
 
 %{
+#include <charconv>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include "Parser.h"
 #include <string>
@@ -404,7 +407,7 @@ static int gs1TextIsExpr(const char *yt, int len)
 "int"		{return T_KWCAST_INT;}
 "float"		{return T_KWCAST_FLOAT;}
 "in"		{return T_KWIN;}
-"_"			{return T_KWTRANSLATE;}
+"_"/[ \t\r\n]*"("	{return T_KWTRANSLATE;}
 "@"			{yylval->cval = 0; return '@';}
 "NL"		{yylval->cval = '\n'; return '@';}
 "SPC"		{yylval->cval = ' '; return '@';}
@@ -577,6 +580,12 @@ static int gs1TextIsExpr(const char *yt, int len)
 
 0x{HEXNUM}+			{yylval->ival = std::stoul(yytext, nullptr, 16); return T_INT;}
 {DIGIT}+\./[ \t]*[;),\]}]	{yylval->sval = yyextra->saveString(yytext, yyleng - 1); return T_FLOAT;}
+({DIGIT}+|{DIGIT}*\.{DIGIT}+)[eE][+-]?{DIGIT}+	{
+				double v = std::strtod(yytext, nullptr);
+				if (v == std::floor(v) && v <= 2147483647.0) { yylval->ival = (int)v; return T_INT; }
+				char buf[400]; auto r = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::fixed);
+				if (!std::isfinite(v) || r.ec != std::errc()) { yylval->sval = yyextra->saveString(yytext, yyleng); return T_FLOAT; }
+				yylval->sval = yyextra->saveString(buf, (int)(r.ptr - buf)); return T_FLOAT;}
 {DIGIT}*\.{DIGIT}+	{yylval->sval = yyextra->saveString(yytext, yyleng); return T_FLOAT;}
 {DIGIT}*\.{DIGIT}+[fF]	{yylval->sval = yyextra->saveString(yytext, yyleng - 1); return T_FLOAT;}
 {DIGIT}+[fF]		{yylval->sval = yyextra->saveString(yytext, yyleng - 1); return T_FLOAT;}
