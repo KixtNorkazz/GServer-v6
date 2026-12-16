@@ -817,7 +817,14 @@ bool npcCommand(const NPCPtr& npc, const std::string& low, std::vector<Value>& a
 		g_host->server()->sendTriggerAction(level, npc->id, toPixelPosition(TilePosition{gx, gy}), text(arg(args, 2)), params);
 		return true;
 	}
-	if (low == "setcharani") { npc->setPropWith<NPCProp::GANI>(SetBy::SERVER, text(arg(args, 0))); return true; }
+	if (low == "setcharani")
+	{
+		std::string ani = text(arg(args, 0)), params;
+		for (size_t i = 1; i < args.size(); ++i) { if (i > 1) params += ","; params += text(args[i]); }
+		if (params.find_first_not_of(',') != std::string::npos) ani += "," + params;
+		npc->setPropWith<NPCProp::GANI>(SetBy::SERVER, ani);
+		return true;
+	}
 	if (low == "message") { npc->setPropWith<NPCProp::MESSAGE>(SetBy::SERVER, text(arg(args, 0))); return true; }
 	if (low == "setimg") { setImageWithShape(npc, text(arg(args, 0))); return true; }
 	if (low == "setimgpart")
