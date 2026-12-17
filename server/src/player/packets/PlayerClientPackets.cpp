@@ -1621,7 +1621,7 @@ HandlePacketResult PlayerClient::msgPLI_UPDATECLASS(CString& pPacket)
 		const auto co = npcServer->getClass(className);
 		log::printLine(log::script, "GS2 debug: {} asks for class {} ({})", account.name, className, co == nullptr ? "unknown" : co->hasChecksum(checkSum) ? "cached" : "sent");
 	}
-	if (const auto classObject = npcServer->getClass(className); classObject != nullptr)
+	if (const auto classObject = npcServer->getClass(className); classObject != nullptr && !classObject->getScript().getClientSideByteCode().empty())
 	{
 		if (classObject->hasChecksum(checkSum))
 		{

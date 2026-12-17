@@ -52,63 +52,103 @@ Documentation is available in the `/docs/` folder.
 
 ## GServer-v6
 
-A fork of GServer-v2 with server-side GS2: a VM runs compiled GS2 on the server,
-and the gs2parser in `third_party/gs2parser` adds GS1 compatibility for v6 clients.
+A fork of GServer-v2 with server-side GS2. A VM runs compiled GS2 on the server, and the gs2parser in
+`third_party/gs2parser` adds GS1 compatibility for v6 clients.
 
-Inspired by Thomas Young and Jean-François Champollion, who read the hieroglyphs
-from the Rosetta Stone: GS2 on serverside made possible by Kixt whipping Claude.
-This is still an ongoing project, all based on a linguistic method to trace the logic
-in the open-source scripts and guessing how the serverside has to act to make this possible.
+Inspired by Thomas Young and Jean-François Champollion, who read the hieroglyphs from the Rosetta Stone:
+server-side GS2, made possible by Kixt whipping Claude. The project is still ongoing. Its method is linguistic:
+trace the logic in the open-source scripts, then work out how the server has to act for them to run.
 
 ### What has been added
 
-Compared with GServer-v2 `beta4` (merged up to `fd46f2b7`):
+Compared with GServer-v2 `beta4` (merged up to `fd46f2b7`).
 
-- **Server-side GS2:** a bytecode VM (`server/src/scripting/gs2/vm`) and its host (`GS2ServerHost.cpp`) run compiled GS2 on
-  the server. Turned on with `serverside_gs2 = true` in `serveroptions.txt`.
-- **VM built-ins follow the v6 client (6.0.3.7)** where they were measured: numbers as text, `int()`, `format()`, `type()`,
-  and the case rules of `pos`, `in` and `strequals`.
-- **Compiler** (`third_party/gs2parser`, upstream `73e7ea8` plus our changes): GS1 inside scripts compiled for v6 clients.
-  GS1 commands, event flags (`on<Flag>`, `onAction<Name>`), message codes, text arguments, the old string functions,
-  `tokenize`, `set`/`unset`, the empty list `{}` as an expression. GS1 forms are accepted and refused the way Graal's own
-  compiler did.
-- **GS1 engine, reader:** `elseif`, `#P(n)`, `dontblock()`, empty arguments, trailing commas, a dash, `*` or `/` inside a
-  variable name (`clientr.*Foods/Runt.ammount`), and `#ATTRn` taken as `#Pn` (an assumption).
-- **GS1 engine, behaviour:** `#c`, `#g` and the other character codes are read from the player who started the event;
-  `sleep` is kept per NPC; `setimgpart` with a 0x0 part keeps the image size as the touch area; `blockagain` also ends
-  `drawoverplayer` / `drawunderplayer`.
-- **Server functions:** `TSocket`, `requesturl`, `urlencode` and `urldecode`. `savelog2(file, text)` writes to `logs/`, and
-  `serveroptions.<name>` reads a line of `serveroptions.txt`.
-- **Unknown functions:** a call to a function that does not exist answers 0 and is reported in RC chat, unless the script
-  sets `this.scriptlogmissingfunctions = false`.
-- **GS1 to GS2 fallback:** a server part the GS1 engine refuses that holds quoted GS2 text runs in the GS2 VM.
-- **Events:** `playertouchsme` uses the NPC's event box; `triggeraction` names are matched in lower case, and `serverside`
+**Server-side GS2**
+
+- A bytecode VM (`server/src/scripting/gs2/vm`) and its host (`GS2ServerHost.cpp`) run compiled GS2 on the server.
+  Turn it on with `serverside_gs2 = true` in `serveroptions.txt`.
+- The VM's built-ins follow the v6 client (6.0.3.7) where they were measured: numbers as text, `int()`, `format()`,
+  `type()`, and the case rules of `pos`, `in` and `strequals`.
+- `makevar()` reads and writes a full dotted name (`makevar("clientr.test.a")`).
+- `params` inside a function called from an event holds the event's arguments.
+- A call to a function that does not exist answers 0 and is reported in RC chat, unless the script sets
+  `this.scriptlogmissingfunctions = false`.
+- A server part the GS1 engine refuses, and that holds quoted GS2 text, runs in the GS2 VM instead.
+
+**Server functions**
+
+- `TSocket`, `requesturl`, `urlencode`, `urldecode`, `findfiles` and `fileexists`.
+- `savelog2(file, text)` writes to `logs/`; `serveroptions.<name>` reads a line of `serveroptions.txt`.
+- Server-side `TDrawingPanel`: `setsize`, `clearall`, `clearrectangle`, `drawimage`, `drawimagerectangle`,
+  `drawimagestretched`, `maskimage`, `saveimage`, `saveimage2`, and the properties `width`, `height`, `isclear`.
+- `setcharani(gani, params)` sends the parameters along with the animation name as `gani,params`, so a gani that
+  draws from its first parameter (`SPRITE n PARAM1 ...`) gets its picture.
+
+**Compiler** (`third_party/gs2parser`, upstream `73e7ea8` plus our changes)
+
+- GS1 inside scripts compiled for v6 clients: GS1 commands, event flags (`on<Flag>`, `onAction<Name>`), message
+  codes, text arguments, the old string functions, `tokenize`, `set` / `unset`, and the empty list `{}` as an
+  expression.
+- GS1 forms are accepted and refused the way Graal's own compiler did. Checked against Graal's compiler log: of 130
+  script parts with a reported error 126 are refused, and of 2 929 parts without one 1 is refused.
+- A function call may stand without `;` before `}` (the GS1 to GS2 rule); an assignment still needs it.
+- `_` is a valid name, and numbers may have an exponent (`1e5`).
+- `^` binds tighter than `%`, and `%` tighter than `*` and `/`.
+- `return a = b;` returns the assigned value.
+- Line breaks inside text fields are written as 0xA7.
+
+**GS1 engine**
+
+- Reader: `elseif`, `#P(n)`, `dontblock()`, empty arguments, trailing commas, and a dash, `*` or `/` inside a
+  variable name (`clientr.*Foods/Runt.ammount`). `#ATTRn` is taken as `#Pn` (an assumption).
+- `#c`, `#g` and the other character codes are read from the player who started the event.
+- `sleep` is kept per NPC.
+- `setimgpart` with a 0x0 part keeps the image size as the touch area.
+- `blockagain` also ends `drawoverplayer` / `drawunderplayer`.
+
+**Events, levels and players**
+
+- `playertouchsme` uses the NPC's event box. `triggeraction` names are matched in lower case, and `serverside`
   actions also reach the NPCs at the position.
-- **Weapons at login:** every `PLO_NPCWEAPONADD` is sent first, then the scripts; a weapon the player already has is not sent
-  again. `GS2_WEAPONS_ONE_BY_ONE=1` restores the old order.
-- **Levels and NPCs:** leftover NPCs after a level unload, gmap edge links, NPC timers after an unload, saved NPC IDs, and
-  `#c#` for database character NPCs without an `IMAGE` line.
-- **Attached players (ladders):** links and NPC touch are tested at the NPC's position plus the player's offset, and the
-  attachment ends at a level change.
-- **RC / NPC-server:** `/disconnect`, NPC-server rights from the `(npcserver)` account, folder rights
-  (`gs2_folderrights = log|on`).
-- **Debugging:** `GS2_DEBUG=1` in the environment writes debug lines.
+- Weapons at login: every `PLO_NPCWEAPONADD` is sent first, then the scripts, and a weapon the player already has
+  is not sent again. `GS2_WEAPONS_ONE_BY_ONE=1` restores the old order.
+- A client that asks for a class without a client part gets the same empty answer as for an unknown class. Before,
+  it got none, and the v6 client reported `Events number overrun` for the NPCs that join such a class.
+- Levels and NPCs: leftover NPCs after a level unload, gmap edge links, NPC timers after an unload, saved NPC IDs,
+  and `#c#` for database character NPCs without an `IMAGE` line.
+- Attached players (ladders): links and NPC touch are tested at the NPC's position plus the player's offset, and
+  the attachment ends at a level change.
+
+**RC, NPC-server and debugging**
+
+- `/disconnect`, NPC-server rights from the `(npcserver)` account, and folder rights (`gs2_folderrights = log|on`).
+- `GS2_DEBUG=1` in the environment writes debug lines.
 
 ### What is missing
 
-- **Server functions:** about 40 names that scripts call do not exist yet. The largest are `requestsql` / `requestsql2`,
-  server-side `TDrawingPanel` and `loadini2` / `saveini`.
-- **Server options read by scripts:** an option the original server had and `serveroptions.txt` does not (for example a log
-  file name) reads as empty, so `savelog2` with it writes nothing. Such lines must be added by hand.
-- **`savelog2`:** writes the time in front of the text on the same line; Graal's own log files have a time line of their own
-  before each entry.
-- **VM against the v6 client:** 24 of 866 comparison tests differ (text used as a list, `type()`, the power operator).
-- **GS1 engine:** behaviour has only been checked for events, functions and message codes; the commands are not done.
-  Open points: `int()` truncates where the v6 client rounds down, `onwall` / `onwater` depend on `newtilesetlevels`, and an
-  RC has the level name `" "`, so `#F` is never empty.
-- **Compiler:** a few old GS1 forms are parked because it is not known whether Graal accepted them. One that Graal did accept
-  is still refused: a `triggeraction` whose weapon name starts with `*` or holds a space
-  (`triggeraction 0,0,serverside,*Tools/Miners Pick,...;`), which drops the whole client part of that script.
-- **Security:** the rights checks around script-driven file, weapon and database access are not finished. Run it for
-  trusted players only.
-- **Play testing:** not all changes has been seen in play.
+Counts are from December 2026.
+
+- **Server functions:** scripts call names the server does not have. The largest are `requestsql` / `requestsql2`
+  and `loadini2` / `saveini`.
+- **`setcharani`:** the NPC-server function list has `ani` and `aniparams` as two fields. Here the parameters travel
+  inside `ani`, and `aniparams` does not exist. In the GS1 form (`setcharani gani,text;`) the compiler reads what
+  follows the comma as an expression, not as plain text; whether Graal did the same is not known.
+- **Server options read by scripts:** an option the original server had and `serveroptions.txt` lacks (a log file
+  name, for example) reads as empty, so `savelog2` with it writes nothing. Such lines must be added by hand.
+- **`savelog2`:** writes the time in front of the text on the same line. Graal's own log files have a separate time
+  line before each entry.
+- **VM against the v6 client:** 24 of 866 comparison tests differ: text used as a list (14), `type()` (6) and the
+  power operator with a fraction (4). Also open: `5 == "5abc"` is 1 in the client and 0 here, `subarray`, and
+  `objecttype()` called without an object.
+- **GS1 engine:** behaviour has been checked for events, functions and message codes only; the commands are not
+  done. The reader refuses about 270 of 6 600 different server parts. Graal's own log reports an error for 79 of
+  them, and most of the others are in levels that log does not cover. Open points: `int()` truncates where the v6
+  client rounds down, `onwall` / `onwater` depend on `newtilesetlevels`, and an RC has the level name `" "`, so
+  `#F` is never empty.
+- **Compiler:** a few old GS1 forms are parked because it is not known whether Graal accepted them, among them
+  numbers such as `2.3.8`, `..9` and `.0.5`. One form that Graal did accept is still refused: a `triggeraction`
+  whose weapon name starts with `*` or holds a space (`triggeraction 0,0,serverside,*Tools/Miners Pick,...;`).
+  It drops the whole client part of that script.
+- **Security:** the rights checks around script-driven file, weapon and database access are not finished. Run the
+  server for trusted players only.
+- **Play testing:** not every change has been seen in play.
