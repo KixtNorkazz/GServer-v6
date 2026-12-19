@@ -69,7 +69,7 @@ static bool canSendProp(const NPCProp prop)
 
 	if (server->Generation == ServerGeneration::CLASSIC && PROPID(prop) > PROPID(NPCProp::BODYIMAGE))
 		return false;
-	if (prop == NPCProp::SCRIPTER || prop == NPCProp::NAME || prop == NPCProp::TYPE)
+	if (PROPID(prop) >= PROPID(NPCProp::UNKNOWN48) && PROPID(prop) <= PROPID(NPCProp::LEVEL))
 		return false;
 	if (prop == NPCProp::CLASS && (server->Generation == ServerGeneration::CLASSIC || server->Generation == ServerGeneration::NEWMAIN))
 		return false;

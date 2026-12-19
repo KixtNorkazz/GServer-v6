@@ -74,6 +74,9 @@ Compared with GServer-v2 `beta4` (merged up to `fd46f2b7`).
 - A call to a function that does not exist answers 0 and is reported in RC chat, unless the script sets
   `this.scriptlogmissingfunctions = false`.
 - A server part the GS1 engine refuses, and that holds quoted GS2 text, runs in the GS2 VM instead.
+- On a gmap, `x` and `y` of players and NPCs are whole-map tiles in a server script, as in the v6 client: the gmap
+  is one big level. `putnpc2`, `onwall`, `onwater` and an NPC's `triggeraction` take the same tiles. An NPC that
+  warps takes the map part of its new level, and loses it when it leaves the gmap.
 
 **Server functions**
 
@@ -105,6 +108,7 @@ Compared with GServer-v2 `beta4` (merged up to `fd46f2b7`).
 - `sleep` is kept per NPC.
 - `setimgpart` with a 0x0 part keeps the image size as the touch area.
 - `blockagain` also ends `drawoverplayer` / `drawunderplayer`.
+- `drawaslight` in a server part sets the draw-over flag.
 
 **Events, levels and players**
 
@@ -118,6 +122,11 @@ Compared with GServer-v2 `beta4` (merged up to `fd46f2b7`).
   and `#c#` for database character NPCs without an `IMAGE` line.
 - Attached players (ladders): links and NPC touch are tested at the NPC's position plus the player's offset, and
   the attachment ends at a level change.
+- `showimg` from a server part: the images are no longer erased in the client at a level entry, at a login into a
+  level that is already loaded, or at a gmap cell change. An image on layer 3 (`changeimgvis index,3`, the light
+  layer) is sent as 9, the value the v6 client reads as that layer, so it is drawn above the darkness.
+- NPC properties 48 to 52 are not sent to game clients. The v6 client stops reading the packet at any of them, and
+  after an NPC had changed level its class, `GATTRIB10` to `GATTRIB30` and pixel position never arrived.
 
 **RC, NPC-server and debugging**
 
@@ -145,6 +154,9 @@ Counts are from December 2026.
   them, and most of the others are in levels that log does not cover. Open points: `int()` truncates where the v6
   client rounds down, `onwall` / `onwater` depend on `newtilesetlevels`, and an RC has the level name `" "`, so
   `#F` is never empty.
+- **Light layer:** `drawaslight` in a server part draws the NPC over the player, not on the light layer; how
+  Graal's server passed that layer on for the NPC's own image is not known. `showimg` layers 4 and up from a server
+  part are sent unchanged.
 - **Compiler:** a few old GS1 forms are parked because it is not known whether Graal accepted them, among them
   numbers such as `2.3.8`, `..9` and `.0.5`. One form that Graal did accept is still refused: a `triggeraction`
   whose weapon name starts with `*` or holds a space (`triggeraction 0,0,serverside,*Tools/Miners Pick,...;`).

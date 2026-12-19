@@ -219,7 +219,7 @@ CString ShowImg::getPropPacket(const ShowImgProp property) const
 
 		case ShowImgProp::LAYER:
 		{
-			const props::PropertyNumeric<props::GBYTE1> prop{layer};
+			const props::PropertyNumeric<props::GBYTE1> prop{static_cast<props::GBYTE1>(layer == 3 ? 9 : layer)};
 			return prop.serialize();
 		}
 
