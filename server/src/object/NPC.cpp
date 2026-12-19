@@ -196,6 +196,24 @@ bool NPC::warp(const LevelPtr& destinationLevel, const std::optional<PixelPositi
 	{
 		warpResults.push_back(setPropWith<NPCProp::GMAPLEVELX>(SetBy::SERVER, destMapPosition.x()));
 		warpResults.push_back(setPropWith<NPCProp::GMAPLEVELY>(SetBy::SERVER, destMapPosition.y()));
+
+		if (destinationLevel != currentLevel)
+		{
+			const auto destPart = destinationLevel->clampMapPositionToLevel(destMapPosition);
+			const auto now = m_server->getFrameStartTime();
+			character.mapX = destPart.x();
+			character.mapY = destPart.y();
+			modTime[PROPID(NPCProp::GMAPLEVELX)] = now;
+			modTime[PROPID(NPCProp::GMAPLEVELY)] = now;
+		}
+	}
+	else if (character.mapX != 0 || character.mapY != 0)
+	{
+		const auto now = m_server->getFrameStartTime();
+		character.mapX = 0;
+		character.mapY = 0;
+		modTime[PROPID(NPCProp::GMAPLEVELX)] = now;
+		modTime[PROPID(NPCProp::GMAPLEVELY)] = now;
 	}
 
 	// If we are moving levels, change the current level.

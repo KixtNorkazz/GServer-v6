@@ -178,7 +178,8 @@ struct ServerOptionsObject : gs2vm::Object
 
 static PlayerPtr currentPlayer(Thread& th);
 static NPCPtr currentNPC(Thread& th);
-static std::pair<double, double> gmapBase(const LevelPtr& lv, const NPCPtr& npc, const PlayerPtr& pl);
+static double scriptTile(const LevelPtr& lv, const Character& c, bool xAxis);
+static void setNpcScriptTile(const NPCPtr& np, bool xAxis, double tile);
 
 struct LevelObject : gs2vm::Object
 {
@@ -248,9 +249,7 @@ struct LevelObject : gs2vm::Object
 		std::string body{string::trim(text(args.size() > 2 ? args[2] : Value{}))};
 		if (body.size() >= 2 && body.front() == '{' && body.back() == '}') body = body.substr(1, body.size() - 2);
 		if (body.find("//#CLIENTSIDE") == std::string::npos) body += "\n//#CLIENTSIDE\n";
-		const auto caller = currentNPC(th);
-		const auto [bx, by] = gmapBase(lv, caller, caller ? PlayerPtr{} : currentPlayer(th));
-		const float x = static_cast<float>(num(args.size() > 0 ? args[0] : Value{}) + bx), y = static_cast<float>(num(args.size() > 1 ? args[1] : Value{}) + by);
+		const float x = static_cast<float>(num(args.size() > 0 ? args[0] : Value{})), y = static_cast<float>(num(args.size() > 1 ? args[1] : Value{}));
 		if (const auto npc = g_host->server()->getNPCServer()->addNPC({}, body, lv, TilePosition{x, y}); npc)
 		{
 			out = g_host->npcValue(npc->id);
@@ -300,8 +299,8 @@ struct PlayerObject : gs2vm::Object
 		if (low == "account" || low == "communityname" || low == "name") return Value(p->account.name);
 		if (low == "nick" || low == "nickname") return Value(c.nickName);
 		if (low == "chat") return Value(c.chatMessage);
-		if (low == "x") return Value(static_cast<double>(c.localPixelX) / 16.0);
-		if (low == "y") return Value(static_cast<double>(c.localPixelY) / 16.0);
+		if (low == "x") return Value(scriptTile(p->getLevel(), c, true));
+		if (low == "y") return Value(scriptTile(p->getLevel(), c, false));
 		if (low == "level") return g_host->levelValue(p->getLevelName());
 		if (low == "levelname") return Value(p->getLevelName());
 		if (low == "dir") return Value(static_cast<double>(c.direction));
@@ -371,10 +370,20 @@ struct PlayerObject : gs2vm::Object
 		else if (low == "body" || low == "bodyimg") setPlayerProp<PlayerProp::BODYIMAGE>(p, text(v));
 		else if (low == "x" || low == "y")
 		{
-			auto pos = p->account.character.getLocalPosition();
-			const auto px = static_cast<int16_t>(std::clamp(num(v) * 16.0, -32000.0, 32000.0));
-			LocalPixelPosition np{low == "x" ? px : pos.x(), low == "y" ? px : pos.y(), 0};
-			p->warp(p->getLevelName(), np);
+			if (const auto lv = p->getLevel(); lv && lv->isGmap())
+			{
+				auto pos = p->account.character.getGlobalPosition();
+				const auto px = static_cast<int32_t>(std::clamp(num(v) * 16.0, -2000000.0, 2000000.0));
+				(low == "x" ? pos.x() : pos.y()) = px;
+				p->warp(p->getLevelName(), pos);
+			}
+			else
+			{
+				auto pos = p->account.character.getLocalPosition();
+				const auto px = static_cast<int16_t>(std::clamp(num(v) * 16.0, -32000.0, 32000.0));
+				LocalPixelPosition np{low == "x" ? px : pos.x(), low == "y" ? px : pos.y(), 0};
+				p->warp(p->getLevelName(), np);
+			}
 		}
 		else if (low == "colors" && v.isArr())
 		{
@@ -446,8 +455,8 @@ struct NPCObject : gs2vm::Object
 		if (!np) return {};
 		const auto low = lower(n);
 		auto& c = np->character;
-		if (low == "x") return Value(static_cast<double>(c.localPixelX) / 16.0);
-		if (low == "y") return Value(static_cast<double>(c.localPixelY) / 16.0);
+		if (low == "x") return Value(scriptTile(np->getLevel(), c, true));
+		if (low == "y") return Value(scriptTile(np->getLevel(), c, false));
 		if (low == "name") return Value(np->name);
 		if (low == "id") return Value(static_cast<double>(np->id));
 		if (low == "width" || low == "height")
@@ -491,9 +500,7 @@ struct NPCObject : gs2vm::Object
 		const auto low = lower(n);
 		if (low == "x" || low == "y")
 		{
-			TilePosition position = np->getTilePosition();
-			if (low == "x") { position.x() = static_cast<float>(num(v)); np->setPropWith<NPCProp::X>(SetBy::SERVER, position.x()); }
-			else { position.y() = static_cast<float>(num(v)); np->setPropWith<NPCProp::Y>(SetBy::SERVER, position.y()); }
+			setNpcScriptTile(np, low == "x", num(v));
 		}
 		else if (low == "image") setImageWithShape(np, text(v));
 		else if (low == "chat" || low == "message") np->setPropWith<NPCProp::MESSAGE>(SetBy::SERVER, text(v));
@@ -673,9 +680,9 @@ bool playerCommand(const PlayerPtr& p, const std::string& low, std::vector<Value
 	if (low == "setlevel2" || low == "warp")
 	{
 		const auto level = text(arg(args, 0));
-		const auto x = static_cast<int16_t>(std::clamp(num(arg(args, 1)) * 16.0, -32000.0, 32000.0));
-		const auto y = static_cast<int16_t>(std::clamp(num(arg(args, 2)) * 16.0, -32000.0, 32000.0));
-		out = Value::boolean(p->warp(level, LocalPixelPosition{x, y, 0}));
+		const auto x = static_cast<int32_t>(std::clamp(num(arg(args, 1)) * 16.0, -2000000.0, 2000000.0));
+		const auto y = static_cast<int32_t>(std::clamp(num(arg(args, 2)) * 16.0, -2000000.0, 2000000.0));
+		out = Value::boolean(p->warp(level, PixelPosition{x, y, 0}));
 		return true;
 	}
 	if (low == "setani")
@@ -810,8 +817,8 @@ bool npcCommand(const NPCPtr& npc, const std::string& low, std::vector<Value>& a
 	{
 		const auto level = npc->getLevel();
 		if (level == nullptr) return true;
-		const float gx = static_cast<float>(num(arg(args, 0))) + static_cast<float>(npc->character.mapX * 64);
-		const float gy = static_cast<float>(num(arg(args, 1))) + static_cast<float>(npc->character.mapY * 64);
+		const float gx = static_cast<float>(num(arg(args, 0)));
+		const float gy = static_cast<float>(num(arg(args, 1)));
 		std::string params;
 		for (size_t i = 3; i < args.size(); ++i) { if (i > 3) params += ","; params += text(args[i]); }
 		g_host->server()->sendTriggerAction(level, npc->id, toPixelPosition(TilePosition{gx, gy}), text(arg(args, 2)), params);
@@ -872,8 +879,15 @@ bool npcCommand(const NPCPtr& npc, const std::string& low, std::vector<Value>& a
 	if (low == "warpto")
 	{
 		const auto server = g_host->server();
-		if (const auto level = server->getLoadedLevel(text(arg(args, 0)), npc->getLevel()); level != nullptr)
-			npc->warp(level, toPixelPosition(TilePosition{static_cast<float>(num(arg(args, 1))), static_cast<float>(num(arg(args, 2)))}));
+		const auto name = text(arg(args, 0));
+		if (const auto level = server->getLoadedLevel(name, npc->getLevel()); level != nullptr)
+		{
+			auto position = toPixelPosition(TilePosition{static_cast<float>(num(arg(args, 1))), static_cast<float>(num(arg(args, 2)))});
+			if (level->isGmap() && level->levelName != name)
+				if (const auto part = level->getSubLevelByName(name); part != nullptr)
+					position = position.translate(Level::getSubLevelOrigin(part).value_or(PixelPosition{}));
+			npc->warp(level, position);
+		}
 		return true;
 	}
 	if (low == "move")
@@ -1538,12 +1552,31 @@ bool GS2ServerHost::global(Thread& th, const std::string& low, Value& out)
 	return false;
 }
 
-static std::pair<double, double> gmapBase(const LevelPtr& lv, const NPCPtr& npc, const PlayerPtr& pl)
+static double scriptTile(const LevelPtr& lv, const Character& c, const bool xAxis)
 {
-	if (!lv || !lv->isGmap()) return {0.0, 0.0};
-	if (npc) return {npc->character.mapX * 64.0, npc->character.mapY * 64.0};
-	if (pl) return {pl->account.character.mapX * 64.0, pl->account.character.mapY * 64.0};
-	return {0.0, 0.0};
+	const double local = static_cast<double>(xAxis ? c.localPixelX : c.localPixelY) / 16.0;
+	if (!lv || !lv->isGmap()) return local;
+	return local + (xAxis ? c.mapX : c.mapY) * 64.0;
+}
+
+static void setNpcScriptTile(const NPCPtr& np, const bool xAxis, const double tile)
+{
+	if (const auto lv = np->getLevel(); lv && lv->isGmap())
+	{
+		auto global = np->character.getGlobalPosition();
+		(xAxis ? global.x() : global.y()) = static_cast<int32_t>(std::clamp(tile * 16.0, -2000000.0, 2000000.0));
+		const auto map = lv->clampMapPositionToLevel(toMapPosition(global));
+		if (np->storageType == NPCStorageType::LEVEL && (map.x() != np->character.mapX || map.y() != np->character.mapY)) np->indexInLevelFile = std::nullopt;
+		if (xAxis && map.x() != np->character.mapX) np->setPropWith<NPCProp::GMAPLEVELX>(SetBy::SERVER, map.x());
+		if (!xAxis && map.y() != np->character.mapY) np->setPropWith<NPCProp::GMAPLEVELY>(SetBy::SERVER, map.y());
+		const float local = static_cast<float>(tile - (xAxis ? np->character.mapX : np->character.mapY) * 64.0);
+		if (xAxis) np->setPropWith<NPCProp::X>(SetBy::SERVER, local);
+		else np->setPropWith<NPCProp::Y>(SetBy::SERVER, local);
+		return;
+	}
+	TilePosition position = np->getTilePosition();
+	if (xAxis) { position.x() = static_cast<float>(tile); np->setPropWith<NPCProp::X>(SetBy::SERVER, position.x()); }
+	else { position.y() = static_cast<float>(tile); np->setPropWith<NPCProp::Y>(SetBy::SERVER, position.y()); }
 }
 
 static std::map<PlayerID, double> g_unfreezeAt;
@@ -1902,7 +1935,7 @@ bool GS2ServerHost::builtin(Thread& th, const std::string& low, std::vector<Valu
 			{
 				const auto npc = m_server->getNPC(id);
 				if (!npc) continue;
-				const double nx = npc->character.localPixelX / 16.0, ny = npc->character.localPixelY / 16.0;
+				const double nx = scriptTile(level, npc->character, true), ny = scriptTile(level, npc->character, false);
 				const auto shape = npc->getComputedShape();
 				const double nw = std::max(1.0, shape.width() / 16.0), nh = std::max(1.0, shape.height() / 16.0);
 				if (nx < x + w && nx + nw > x && ny < y + h && ny + nh > y && list.size() < gs2vm::MaxArray) list.push_back(npcValue(id));
@@ -1918,8 +1951,7 @@ bool GS2ServerHost::builtin(Thread& th, const std::string& low, std::vector<Valu
 		const auto pl = npc ? PlayerPtr{} : currentPlayer(th);
 		LevelPtr lv = npc ? npc->getLevel() : (pl ? pl->getLevel() : nullptr);
 		if (!lv) return true;
-		const auto [bx, by] = gmapBase(lv, npc, pl);
-		const double x = num(arg(args, 0)) + bx, y = num(arg(args, 1)) + by;
+		const double x = num(arg(args, 0)), y = num(arg(args, 1));
 		if (low == "onwater")
 		{
 			const auto floored = toPixelPosition(TilePosition{static_cast<float>(std::floor(x)), static_cast<float>(std::floor(y))});
@@ -1939,8 +1971,7 @@ bool GS2ServerHost::builtin(Thread& th, const std::string& low, std::vector<Valu
 		const auto pl = npc ? PlayerPtr{} : currentPlayer(th);
 		LevelPtr lv = npc ? npc->getLevel() : (pl ? pl->getLevel() : nullptr);
 		if (!lv) return true;
-		const auto [bx, by] = gmapBase(lv, npc, pl);
-		const double x = num(arg(args, 0)) + bx, y = num(arg(args, 1)) + by;
+		const double x = num(arg(args, 0)), y = num(arg(args, 1));
 		const auto position = toPixelPosition(TilePosition{static_cast<float>(x), static_cast<float>(y)});
 		if (low == "onwall")
 		{
