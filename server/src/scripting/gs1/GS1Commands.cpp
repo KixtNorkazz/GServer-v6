@@ -100,6 +100,7 @@ static void fn_dontblock(GS1Visitor* visitor, const std::vector<GS1ScriptValue*>
 static void fn_drawoverplayer(GS1Visitor* visitor, const std::vector<GS1ScriptValue*>& arguments);
 static void fn_drawovertrees(GS1Visitor* visitor, const std::vector<GS1ScriptValue*>& arguments);
 static void fn_drawunderplayer(GS1Visitor* visitor, const std::vector<GS1ScriptValue*>& arguments);
+static void fn_drawaslight(GS1Visitor* visitor, const std::vector<GS1ScriptValue*>& arguments);
 static void fn_enableweapons(GS1Visitor* visitor, const std::vector<GS1ScriptValue*>& arguments);
 static void fn_explodebomb(GS1Visitor* visitor, const std::vector<GS1ScriptValue*>& arguments);
 static void fn_freezeplayer2(GS1Visitor* visitor, const std::vector<GS1ScriptValue*>& arguments);
@@ -262,6 +263,7 @@ static BuiltInCommandHandleMap GenerateMap()
 		{hash("drawoverplayer"), &fn_drawoverplayer},
 		{hash("drawovertrees"), &fn_drawovertrees},
 		{hash("drawunderplayer"), &fn_drawunderplayer},
+		{hash("drawaslight"), &fn_drawaslight},
 		{hash("enableweapons"), &fn_enableweapons},
 		{hash("explodebomb"), &fn_explodebomb},
 		{hash("freezeplayer2"), &fn_freezeplayer2},
@@ -401,7 +403,6 @@ constexpr std::array clientsideCommands =
 	"disablepause"sv,
 	"disableselectweapons"sv,
 	"dontblocklocal"sv,
-	"drawaslight"sv,
 	"enabledefmovement"sv,
 	"enablefeatures"sv,
 	"enablemap"sv,
@@ -1261,6 +1262,20 @@ void fn_drawunderplayer(GS1Visitor* visitor, const std::vector<GS1ScriptValue*>&
 		{
 			uint8_t newVisFlags = npc->visFlags & ~(PROPID(NPCVisFlags::DRAWUNDERPLAYER) | PROPID(NPCVisFlags::DRAWOVERPLAYER));
 			newVisFlags |= PROPID(NPCVisFlags::DRAWUNDERPLAYER);
+			npc->setPropWith<NPCProp::VISFLAGS>(SetBy::SERVER, newVisFlags);
+		}
+	}
+}
+
+void fn_drawaslight(GS1Visitor* visitor, const std::vector<GS1ScriptValue*>& arguments)
+{
+	if (const auto source = visitor->findNearestScriptObjectSourceFromStack(ScriptObjectType::NPC); source.has_value())
+	{
+		const auto server = BabyDI::Get<Server>();
+		if (const auto npc = server->getNPC(source.value().first); npc != nullptr)
+		{
+			uint8_t newVisFlags = npc->visFlags & ~(PROPID(NPCVisFlags::DRAWUNDERPLAYER) | PROPID(NPCVisFlags::DRAWOVERPLAYER));
+			newVisFlags |= PROPID(NPCVisFlags::DRAWOVERPLAYER);
 			npc->setPropWith<NPCProp::VISFLAGS>(SetBy::SERVER, newVisFlags);
 		}
 	}
