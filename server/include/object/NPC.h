@@ -286,6 +286,7 @@ public:
 	CString getShowImagesPacket(std::optional<clock::time_point> fromWhen = std::nullopt) const noexcept;
 	void sendShowImagesToPlayer(const PlayerPtr& player, std::optional<clock::time_point> fromWhen = std::nullopt) const noexcept;
 	void sendAllShowImagesToLevel(std::optional<clock::time_point> fromWhen = std::nullopt) const noexcept;
+	void markShowImagesForFullResend(clock::time_point when) noexcept;
 	void addMoveToQueue(const LocalPixelPosition& moveDelta, float durationInSeconds, uint8_t options);
 	void processMoveQueue(std::chrono::milliseconds deltaTime);
 	std::pair<CString, CString> getMoveQueuePacketData(std::optional<clock::time_point> fromWhen = std::nullopt) const noexcept;
@@ -478,6 +479,7 @@ private:
 	bool m_blockPositionUpdates = false;
 	bool m_sparringzone = false;
 	mutable bool m_hadShowImgs = false;
+	std::optional<clock::time_point> m_showImgsFullResendFrom;
 
 	Script m_script;
 	mutable std::vector<std::pair<EventHandle, std::weak_ptr<ScriptClass>>> m_joinedClasses;

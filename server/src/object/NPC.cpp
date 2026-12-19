@@ -266,6 +266,7 @@ void NPC::setLevel(const LevelPtr& newLevel)
 {
 	// Refresh our mod times.
 	refreshModTimes(m_server->getFrameStartTime());
+	markShowImagesForFullResend(m_server->getFrameStartTime());
 
 	level = newLevel != nullptr ? newLevel->levelName : ""s;
 	m_currentLevel = newLevel;
@@ -286,16 +287,33 @@ void NPC::addShowImg(const uint8_t index, ShowImg&& showImg)
 
 CString NPC::getShowImagesPacket(const std::optional<clock::time_point> fromWhen) const noexcept
 {
-	// Construct the packet.
-	// Index 9 will cause all of the showimgs to be erased on the client.
+	const bool fullSet = !fromWhen.has_value() || (m_showImgsFullResendFrom.has_value() && m_showImgsFullResendFrom.value() >= fromWhen.value());
+
 	CString packet;
-	packet >> (char)PLO_SHOWIMGNPC >> (int)id >> (char)9;
+	packet >> (char)PLO_SHOWIMGNPC >> (int)id;
+	if (fullSet)
+	{
+		packet >> (char)9;
+		for (const auto& [showimgId, showimg] : showImgList)
+			packet >> (char)(showimgId + 10) << showimg.getAllPropsPacket();
+		return packet;
+	}
 
-	// Send all the showimgs.
+	bool any = false;
 	for (const auto& [showimgId, showimg] : showImgList)
-		packet >> (char)(showimgId + 10) << showimg.getAllPropsPacket(fromWhen);
+	{
+		if (const auto props = showimg.getAllPropsPacket(fromWhen); !props.isEmpty())
+		{
+			packet >> (char)(showimgId + 10) << props;
+			any = true;
+		}
+	}
+	return any ? packet : CString{};
+}
 
-	return packet;
+void NPC::markShowImagesForFullResend(const clock::time_point when) noexcept
+{
+	m_showImgsFullResendFrom = when;
 }
 
 void NPC::sendShowImagesToPlayer(const PlayerPtr& player, const std::optional<clock::time_point> fromWhen) const noexcept
@@ -306,7 +324,8 @@ void NPC::sendShowImagesToPlayer(const PlayerPtr& player, const std::optional<cl
 
 	m_hadShowImgs = true;
 
-	player->sendPacket(getShowImagesPacket(fromWhen));
+	if (const auto packet = getShowImagesPacket(fromWhen); !packet.isEmpty())
+		player->sendPacket(packet);
 }
 
 void NPC::sendAllShowImagesToLevel(const std::optional<clock::time_point> fromWhen) const noexcept
@@ -317,7 +336,8 @@ void NPC::sendAllShowImagesToLevel(const std::optional<clock::time_point> fromWh
 
 	m_hadShowImgs = true;
 
-	m_server->sendPacketToNearby(getShowImagesPacket(fromWhen), getGlobalPosition(), getLevel());
+	if (const auto packet = getShowImagesPacket(fromWhen); !packet.isEmpty())
+		m_server->sendPacketToNearby(packet, getGlobalPosition(), getLevel());
 }
 
 //----------------------------

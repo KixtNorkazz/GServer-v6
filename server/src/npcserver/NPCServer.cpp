@@ -789,8 +789,12 @@ void NPCServer::hideImages(const std::shared_ptr<NPC>& npc, const uint8_t index,
 	if (index > 199)
 		return;
 
+	bool removed = false;
 	for (uint8_t i = index; i <= endIndex.value_or(index); ++i)
-		npc->showImgList.erase(i);
+		removed = npc->showImgList.erase(i) > 0 || removed;
+
+	if (removed)
+		npc->markShowImagesForFullResend(m_server->getFrameStartTime());
 
 	npc->sendAllShowImagesToLevel();
 }
